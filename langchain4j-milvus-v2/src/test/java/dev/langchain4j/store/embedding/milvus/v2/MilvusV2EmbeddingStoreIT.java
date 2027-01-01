@@ -21,8 +21,10 @@ import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
 import io.milvus.v2.common.ConsistencyLevel;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -91,6 +93,33 @@ class MilvusV2EmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         EmbeddingSearchResult<TextSegment> searchResult = embeddingStore.search(searchRequest);
 
         return searchResult.matches();
+    }
+
+    @Test
+    void should_add_more_than_fits_into_one_request() {
+        // given
+        int count = 1_500; // about 75 MB
+        Embedding embedding = embeddingModel().embed("hello").content();
+        List<String> ids = IntStream.range(0, count).mapToObj(i -> "id" + i).toList();
+        String largeText = "text ".repeat(10_000);
+        List<TextSegment> segments = ids.stream()
+                .map(id -> TextSegment.from(largeText, Metadata.from("key", id)))
+                .toList();
+
+        // when
+        embeddingStore.addAll(ids, Collections.nCopies(count, embedding), segments);
+
+        // then
+        for (String id : List.of("id0", "id750", "id1499")) {
+            EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(embedding)
+                    .filter(metadataKey("key").isEqualTo(id))
+                    .maxResults(2)
+                    .build();
+            assertThat(embeddingStore.search(request).matches())
+                    .extracting(EmbeddingMatch::embeddingId)
+                    .containsExactly(id);
+        }
     }
 
     @Test
@@ -417,19 +446,25 @@ class MilvusV2EmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
                         List.of(new Metadata().put("name", "c"), new Metadata().put("age", 1), new Metadata()),
                         List.of(new Metadata().put("name", "a"), new Metadata().put("name", "b"))),
                 Arguments.of(
-                        not(metadataKey("name").isEqualTo("a").or(metadataKey("age").isGreaterThan(40))),
+                        not(metadataKey("name")
+                                .isEqualTo("a")
+                                .or(metadataKey("age").isGreaterThan(40))),
                         List.of(
                                 new Metadata().put("name", "b").put("age", 30),
                                 new Metadata().put("other", 1),
                                 new Metadata()),
                         List.of(new Metadata().put("name", "a"), new Metadata().put("age", 50))),
                 Arguments.of(
-                        not(metadataKey("name").isEqualTo("a").and(metadataKey("age").isNotEqualTo(30))),
+                        not(metadataKey("name")
+                                .isEqualTo("a")
+                                .and(metadataKey("age").isNotEqualTo(30))),
                         List.of(
                                 new Metadata().put("name", "b"),
                                 new Metadata().put("name", "a").put("age", 30),
                                 new Metadata().put("age", 50),
                                 new Metadata()),
-                        List.of(new Metadata().put("name", "a"), new Metadata().put("name", "a").put("age", 50))));
+                        List.of(
+                                new Metadata().put("name", "a"),
+                                new Metadata().put("name", "a").put("age", 50))));
     }
 }

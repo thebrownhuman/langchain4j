@@ -7,6 +7,7 @@ import static dev.langchain4j.store.embedding.milvus.v2.CollectionRequestBuilder
 import static dev.langchain4j.store.embedding.milvus.v2.CollectionRequestBuilder.buildInsertRequest;
 import static dev.langchain4j.store.embedding.milvus.v2.CollectionRequestBuilder.buildLoadCollectionInMemoryRequest;
 import static dev.langchain4j.store.embedding.milvus.v2.CollectionRequestBuilder.buildQueryRequest;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.gson.JsonObject;
 import io.milvus.common.clientenum.FunctionType;
@@ -31,6 +32,9 @@ import java.util.List;
 import java.util.Map;
 
 class CollectionOperationsExecutor {
+
+    // The default limit of Milvus is 64 MB
+    private static final int MAX_INSERT_REQUEST_BYTES = 32_000_000;
 
     static void flush(MilvusClientV2 milvusClientV2, String collectionName) {
         try {
@@ -160,7 +164,26 @@ class CollectionOperationsExecutor {
         }
     }
 
+    /**
+     * Splits the rows into several requests, because the server limits the size of a request.
+     */
     static void insert(MilvusClientV2 milvusClientV2, String collectionName, List<JsonObject> rows) {
+        int from = 0;
+        long bytes = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            // the JSON is larger than the row in the request, where a number of the vector takes 4 bytes
+            long rowBytes = rows.get(i).toString().getBytes(UTF_8).length;
+            if (i > from && bytes + rowBytes > MAX_INSERT_REQUEST_BYTES) {
+                insertRows(milvusClientV2, collectionName, rows.subList(from, i));
+                from = i;
+                bytes = 0;
+            }
+            bytes += rowBytes;
+        }
+        insertRows(milvusClientV2, collectionName, rows.subList(from, rows.size()));
+    }
+
+    private static void insertRows(MilvusClientV2 milvusClientV2, String collectionName, List<JsonObject> rows) {
         try {
             InsertReq request = buildInsertRequest(collectionName, rows);
             InsertResp resp = milvusClientV2.insert(request);

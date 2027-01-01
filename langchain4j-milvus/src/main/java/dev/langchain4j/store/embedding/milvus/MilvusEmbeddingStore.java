@@ -24,6 +24,7 @@ import static io.milvus.common.clientenum.ConsistencyLevelEnum.EVENTUALLY;
 import static io.milvus.param.IndexType.FLAT;
 import static io.milvus.param.MetricType.COSINE;
 import static java.lang.String.format;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 
@@ -58,6 +59,9 @@ import java.util.Map;
  * (provided inside an {@link EmbeddingSearchRequest}).
  */
 public class MilvusEmbeddingStore implements EmbeddingStore<TextSegment> {
+
+    // The default limit of Milvus is 64 MB
+    private static final int MAX_INSERT_REQUEST_BYTES = 32_000_000;
 
     private static final String DEFAULT_ID_FIELD_NAME = "id";
     private static final String DEFAULT_TEXT_FIELD_NAME = "text";
@@ -301,6 +305,40 @@ public class MilvusEmbeddingStore implements EmbeddingStore<TextSegment> {
         if (isNullOrEmpty(embeddings)) {
             return;
         }
+        // The rows are split into several requests, because the server limits the size of a request
+        int from = 0;
+        long bytes = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            long rowBytes = estimateBytes(embeddings.get(i), isNullOrEmpty(textSegments) ? null : textSegments.get(i));
+            if (i > from && bytes + rowBytes > MAX_INSERT_REQUEST_BYTES) {
+                insertRows(ids, embeddings, textSegments, from, i);
+                from = i;
+                bytes = 0;
+            }
+            bytes += rowBytes;
+        }
+        insertRows(ids, embeddings, textSegments, from, ids.size());
+
+        if (autoFlushOnInsert) {
+            flush(this.milvusClient, this.collectionName);
+        }
+    }
+
+    private static long estimateBytes(Embedding embedding, TextSegment textSegment) {
+        long bytes = (long) embedding.dimension() * Float.BYTES;
+        if (textSegment != null) {
+            bytes += textSegment.text().getBytes(UTF_8).length
+                    + textSegment.metadata().toMap().toString().getBytes(UTF_8).length;
+        }
+        return bytes;
+    }
+
+    private void insertRows(
+            List<String> allIds, List<Embedding> allEmbeddings, List<TextSegment> allTextSegments, int from, int to) {
+        List<String> ids = allIds.subList(from, to);
+        List<Embedding> embeddings = allEmbeddings.subList(from, to);
+        List<TextSegment> textSegments = isNullOrEmpty(allTextSegments) ? null : allTextSegments.subList(from, to);
+
         List<InsertParam.Field> fields = new ArrayList<>();
         fields.add(new InsertParam.Field(fieldDefinition.getIdFieldName(), ids));
         fields.add(new InsertParam.Field(fieldDefinition.getTextFieldName(), toScalars(textSegments, ids.size())));
@@ -309,9 +347,6 @@ public class MilvusEmbeddingStore implements EmbeddingStore<TextSegment> {
         fields.add(new InsertParam.Field(fieldDefinition.getVectorFieldName(), toVectors(embeddings)));
 
         insert(this.milvusClient, this.collectionName, fields);
-        if (autoFlushOnInsert) {
-            flush(this.milvusClient, this.collectionName);
-        }
     }
 
     /**
