@@ -3,6 +3,7 @@ package dev.langchain4j.experimental.rag.content.retriever.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -71,7 +72,9 @@ class SqlDatabaseContentRetrieverTest {
 
     @ParameterizedTest
     @NullSource
-    @EnumSource(value = FinishReason.class, names = {"STOP", "OTHER"})
+    @EnumSource(
+            value = FinishReason.class,
+            names = {"STOP", "OTHER"})
     void should_return_empty_list_when_model_returns_no_text(FinishReason finishReason) {
         DataSource dataSource = mock(DataSource.class);
         MockChatModel chatModel = MockChatModel.thatResponds(emptyAnswer(finishReason));
@@ -210,6 +213,20 @@ class SqlDatabaseContentRetrieverTest {
     }
 
     @Test
+    void execute_should_use_column_aliases_in_header() throws SQLException {
+        Statement statement = mockStatementReturningSingleRow(List.of("employee", "manager"), "Alice", "Bob");
+        ResultSetMetaData metaData = statement.executeQuery("").getMetaData();
+        // some JDBC drivers, for example the one of MariaDB, return the name of the column in the table here
+        when(metaData.getColumnName(anyInt())).thenReturn("name");
+
+        String result = retriever.execute(
+                "SELECT e.name AS employee, m.name AS manager FROM employees e JOIN employees m ON e.manager_id = m.id",
+                statement);
+
+        assertThat(result).isEqualTo("employee,manager\nAlice,Bob");
+    }
+
+    @Test
     void execute_should_render_multiple_rows() throws SQLException {
         Statement statement = mockStatementReturningRows(
                 List.of("id", "name"),
@@ -247,7 +264,7 @@ class SqlDatabaseContentRetrieverTest {
         ResultSetMetaData metaData = mock(ResultSetMetaData.class);
         when(metaData.getColumnCount()).thenReturn(columnNames.size());
         for (int i = 1; i <= columnNames.size(); i++) {
-            when(metaData.getColumnName(i)).thenReturn(columnNames.get(i - 1));
+            when(metaData.getColumnLabel(i)).thenReturn(columnNames.get(i - 1));
         }
 
         ResultSet resultSet = mock(ResultSet.class);

@@ -361,7 +361,7 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
             // header
             List<String> columnNames = new ArrayList<>();
             for (int i = 1; i <= columnCount; i++) {
-                columnNames.add(toCsvValue(metaData.getColumnName(i)));
+                columnNames.add(toCsvValue(metaData.getColumnLabel(i)));
             }
             resultRows.add(String.join(",", columnNames));
 
