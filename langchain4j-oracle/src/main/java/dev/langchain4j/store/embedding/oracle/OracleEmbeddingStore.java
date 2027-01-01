@@ -165,7 +165,11 @@ public final class OracleEmbeddingStore implements EmbeddingStore<TextSegment> {
                     "embeddings.size() " + embeddings.size() + " is not equal to embedded.size() " + embedded.size());
         }
 
+        // Rows of ids which already exist are replaced, as in add(String, Embedding). This is not a MERGE command,
+        // because a MERGE can not bind a String of more than 32767 characters directly.
         try (Connection connection = dataSource.getConnection();
+                PreparedStatement delete = connection.prepareStatement(
+                        "DELETE FROM " + table.name() + " WHERE " + table.idColumn() + " = ?");
                 PreparedStatement insert = connection.prepareStatement("INSERT INTO " + table.name() + "("
                         + String.join(
                                 ", ",
@@ -179,16 +183,44 @@ public final class OracleEmbeddingStore implements EmbeddingStore<TextSegment> {
                 Embedding embedding = ensureIndexNotNull(embeddings, i, "embeddings");
                 TextSegment textSegment = ensureIndexNotNull(embedded, i, "embedded");
 
+                delete.setString(1, ids.get(i));
+                delete.addBatch();
+
                 insert.setString(1, ids.get(i));
                 insert.setObject(2, embedding.vector(), OracleType.VECTOR_FLOAT32);
                 insert.setObject(3, textSegment.text());
                 insert.setObject(4, getOsonFromMetadata(textSegment.metadata()));
                 insert.addBatch();
             }
-            insert.executeBatch();
+            executeInTransaction(connection, delete, insert);
 
         } catch (SQLException sqlException) {
             throw uncheckSQLException(sqlException);
+        }
+    }
+
+    /**
+     * Executes two batches in one transaction, so that no row is lost if the second batch fails. If auto-commit is
+     * disabled on the connection, then the transaction is left to whoever manages it.
+     */
+    private static void executeInTransaction(Connection connection, Statement first, Statement second)
+            throws SQLException {
+        if (!connection.getAutoCommit()) {
+            first.executeBatch();
+            second.executeBatch();
+            return;
+        }
+
+        connection.setAutoCommit(false);
+        try {
+            first.executeBatch();
+            second.executeBatch();
+            connection.commit();
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(true);
         }
     }
 

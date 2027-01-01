@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.oracle;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
@@ -267,5 +268,69 @@ public class OracleEmbeddingStoreWithFilteringIT extends EmbeddingStoreWithFilte
         if (stringValue.length() >= STRING_32K.length()) return (T) stringValue;
 
         return (T) (stringValue + STRING_32K);
+    }
+
+    /**
+     * Verifies that {@link OracleEmbeddingStore#addAll(List, List, List)} replaces embeddings whose id already exists,
+     * and adds the other ones.
+     */
+    @ParameterizedTest
+    @MethodSource
+    void addAllWithExistingId(String newText) {
+        // given
+        Embedding oldEmbedding = embeddingModel().embed("old text").content();
+        Embedding newEmbedding =
+                embeddingModel().embed("a completely different subject").content();
+        TextSegment oldSegment =
+                TextSegment.from("old text", Metadata.from("version", "1").put("author", "A"));
+        TextSegment newSegment = TextSegment.from(newText, Metadata.from("version", "2"));
+        TextSegment otherSegment = TextSegment.from("other text", Metadata.from("version", "3"));
+        embeddingStore().addAll(List.of("id-1"), List.of(oldEmbedding), List.of(oldSegment));
+
+        // when
+        embeddingStore()
+                .addAll(
+                        List.of("id-1", "id-2"),
+                        List.of(newEmbedding, oldEmbedding),
+                        List.of(newSegment, otherSegment));
+
+        // then
+        List<EmbeddingMatch<TextSegment>> matches = embeddingStore()
+                .search(EmbeddingSearchRequest.builder()
+                        .queryEmbedding(newEmbedding)
+                        .maxResults(10)
+                        .build())
+                .matches();
+        assertThat(matches).extracting(EmbeddingMatch::embeddingId).containsExactly("id-1", "id-2");
+        assertThat(matches).extracting(EmbeddingMatch::embedded).containsExactly(newSegment, otherSegment);
+        assertThat(matches).extracting(EmbeddingMatch::embedding).containsExactly(newEmbedding, oldEmbedding);
+    }
+
+    static Stream<String> addAllWithExistingId() {
+        return Stream.of("new text", "é漢😀".repeat(1500), STRING_32K, STRING_32K.repeat(4));
+    }
+
+    /** Verifies that an existing embedding is kept if {@link OracleEmbeddingStore#addAll(List, List, List)} fails */
+    @Test
+    void addAllKeepsExistingEmbeddingOnFailure() {
+        // given
+        Embedding embedding = embeddingModel().embed("old text").content();
+        TextSegment oldSegment = TextSegment.from("old text");
+        embeddingStore().addAll(List.of("id-1"), List.of(embedding), List.of(oldSegment));
+
+        // when: an id which is too long for the ID column
+        List<String> ids = List.of("id-1", "x".repeat(5000));
+        List<TextSegment> segments = List.of(TextSegment.from("new text"), TextSegment.from("other text"));
+        assertThatThrownBy(() -> embeddingStore().addAll(ids, List.of(embedding, embedding), segments))
+                .hasCauseInstanceOf(SQLException.class);
+
+        // then
+        List<EmbeddingMatch<TextSegment>> matches = embeddingStore()
+                .search(EmbeddingSearchRequest.builder()
+                        .queryEmbedding(embedding)
+                        .maxResults(10)
+                        .build())
+                .matches();
+        assertThat(matches).extracting(EmbeddingMatch::embedded).containsExactly(oldSegment);
     }
 }
