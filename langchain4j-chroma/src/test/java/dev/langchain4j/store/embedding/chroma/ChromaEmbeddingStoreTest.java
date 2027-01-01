@@ -37,7 +37,7 @@ class ChromaEmbeddingStoreTest {
 
         HttpRequest addRequest = httpClient.requests().get(requestsAfterInit);
         assertThat(addRequest.method()).isEqualTo(POST);
-        assertThat(addRequest.url()).endsWith("/add");
+        assertThat(addRequest.url()).endsWith("/upsert");
 
         JsonNode body = new ObjectMapper().readTree(addRequest.body());
         assertThat(body.get("ids")).map(JsonNode::asText).containsExactly("id1", "id2");

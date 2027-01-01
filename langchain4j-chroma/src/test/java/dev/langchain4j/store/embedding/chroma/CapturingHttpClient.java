@@ -100,7 +100,7 @@ class CapturingHttpClient implements HttpClient {
     }
 
     private String bodyFor(String url) {
-        if (url.endsWith("/add")) {
+        if (url.endsWith("/upsert")) {
             return "true";
         }
         if (url.endsWith("/query")) {

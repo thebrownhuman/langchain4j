@@ -70,3 +70,5 @@ For `ip`, the score is accurate only if the embeddings are normalized, which is 
 - Chroma cannot filter by greater and less than of alphanumeric metadata, only int and float are supported
 - Chroma filters by *not* as following: if you filter by "key" not equals "a",
   then in fact all items with "key" != "a" value are returned, but no items without "key" metadata!
+- When an embedding is added with an id that already exists, the embedding and the text are replaced, but Chroma merges
+  the metadata: an entry that is only present in the old metadata is kept. To drop it, remove the id first.

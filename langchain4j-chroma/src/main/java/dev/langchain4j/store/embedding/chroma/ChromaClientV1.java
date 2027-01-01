@@ -93,7 +93,8 @@ class ChromaClientV1 implements ChromaClient {
     @Override
     public boolean addEmbeddings(String collectionId, AddEmbeddingsRequest addEmbeddingsRequest) {
         try {
-            return chromaApi.addEmbeddings(collectionId, addEmbeddingsRequest);
+            chromaApi.addEmbeddings(collectionId, addEmbeddingsRequest);
+            return true;
         } catch (IOException e) {
             throw new RuntimeException(e);
         }

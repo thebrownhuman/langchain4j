@@ -25,12 +25,11 @@ class ChromaApiImpl {
         return httpClient.post("api/v1/collections", createCollectionRequest, Collection.class);
     }
 
-    public boolean addEmbeddings(String collectionId, AddEmbeddingsRequest embedding) throws IOException {
+    public void addEmbeddings(String collectionId, AddEmbeddingsRequest embedding) throws IOException {
         Map<String, String> pathParams = new HashMap<>();
         pathParams.put("collection_id", collectionId);
-        Boolean result =
-                httpClient.post("api/v1/collections/{collection_id}/add", embedding, Boolean.class, pathParams);
-        return Boolean.TRUE.equals(result);
+        // "add" silently ignores an id that already exists
+        httpClient.post("api/v1/collections/{collection_id}/upsert", embedding, Void.class, pathParams);
     }
 
     public QueryResponse queryCollection(String collectionId, QueryRequest queryRequest) throws IOException {

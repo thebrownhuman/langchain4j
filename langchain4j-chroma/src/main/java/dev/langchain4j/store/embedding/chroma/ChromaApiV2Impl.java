@@ -68,8 +68,9 @@ class ChromaApiV2Impl {
         pathParams.put("tenant_name", tenantName);
         pathParams.put("database_name", databaseName);
         pathParams.put("collection_id", collectionId);
+        // "add" silently ignores an id that already exists
         httpClient.post(
-                "api/v2/tenants/{tenant_name}/databases/{database_name}/collections/{collection_id}/add",
+                "api/v2/tenants/{tenant_name}/databases/{database_name}/collections/{collection_id}/upsert",
                 embedding,
                 Void.class,
                 pathParams);
