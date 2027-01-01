@@ -2,6 +2,7 @@ package dev.langchain4j.experimental.rag.content.retriever.sql;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.model.output.FinishReason.CONTENT_FILTER;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
@@ -145,7 +146,8 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
 
             while (tables.next()) {
                 String tableName = tables.getString("TABLE_NAME");
-                String createTableStatement = generateCreateTableStatement(tableName, metaData);
+                String createTableStatement = generateCreateTableStatement(
+                        tables.getString("TABLE_CAT"), tables.getString("TABLE_SCHEM"), tableName, metaData);
                 ddl.append(createTableStatement).append("\n");
             }
         } catch (SQLException e) {
@@ -155,13 +157,18 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
         return ddl.toString();
     }
 
-    private static String generateCreateTableStatement(String tableName, DatabaseMetaData metaData) {
+    private static String generateCreateTableStatement(
+            String catalog, String schema, String tableName, DatabaseMetaData metaData) {
         StringBuilder createTableStatement = new StringBuilder();
 
         try {
-            ResultSet columns = metaData.getColumns(null, null, tableName, null);
-            ResultSet pk = metaData.getPrimaryKeys(null, null, tableName);
-            ResultSet fks = metaData.getImportedKeys(null, null, tableName);
+            // getColumns() and getTables() expect patterns, where "_" and "%" are wildcards
+            String schemaPattern = escapeWildcards(schema, metaData);
+            String tableNamePattern = escapeWildcards(tableName, metaData);
+
+            ResultSet columns = metaData.getColumns(catalog, schemaPattern, tableNamePattern, null);
+            ResultSet pk = metaData.getPrimaryKeys(catalog, schema, tableName);
+            ResultSet fks = metaData.getImportedKeys(catalog, schema, tableName);
 
             String primaryKeyColumn = "";
             if (pk.next()) {
@@ -228,7 +235,7 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
 
             createTableStatement.append(");\n");
 
-            ResultSet tableRemarks = metaData.getTables(null, null, tableName, null);
+            ResultSet tableRemarks = metaData.getTables(catalog, schemaPattern, tableNamePattern, null);
             if (tableRemarks.next()) {
                 String tableComment = tableRemarks.getString("REMARKS");
                 if (tableComment != null && !tableComment.isEmpty()) {
@@ -245,6 +252,14 @@ public class SqlDatabaseContentRetriever implements ContentRetriever {
         }
 
         return createTableStatement.toString();
+    }
+
+    private static String escapeWildcards(String name, DatabaseMetaData metaData) throws SQLException {
+        String escape = metaData.getSearchStringEscape();
+        if (name == null || isNullOrEmpty(escape)) {
+            return name;
+        }
+        return name.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }
 
     public static SqlDatabaseContentRetrieverBuilder builder() {
