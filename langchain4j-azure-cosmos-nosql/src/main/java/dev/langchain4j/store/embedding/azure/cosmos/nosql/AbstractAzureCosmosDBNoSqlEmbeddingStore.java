@@ -17,6 +17,8 @@ import com.azure.cosmos.CosmosAsyncDatabase;
 import com.azure.cosmos.CosmosClientBuilder;
 import com.azure.cosmos.CosmosException;
 import com.azure.cosmos.implementation.apachecommons.lang.tuple.ImmutablePair;
+import com.azure.cosmos.models.CosmosBulkItemResponse;
+import com.azure.cosmos.models.CosmosBulkOperationResponse;
 import com.azure.cosmos.models.CosmosBulkOperations;
 import com.azure.cosmos.models.CosmosContainerProperties;
 import com.azure.cosmos.models.CosmosFullTextPolicy;
@@ -281,26 +283,21 @@ public class AbstractAzureCosmosDBNoSqlEmbeddingStore implements EmbeddingStore<
             this.container
                     .executeBulkOperations(Flux.fromIterable(itemOperations))
                     .doOnNext(response -> {
-                        if (response != null && response.getResponse() != null) {
-                            int statusCode = response.getResponse().getStatusCode();
-                            if (statusCode == 409) {
-                                // Retrieve the ID associated with the failed operation
-                                String documentId = itemOperationsWithIds.stream()
-                                        .filter(pair -> pair.getValue().equals(response.getOperation()))
-                                        .findFirst()
-                                        .map(ImmutablePair::getKey)
-                                        .orElse("Unknown ID"); // Fallback if the ID can't be found
-
-                                String errorMessage = String.format("Duplicate document id: %s", documentId);
-                                logger.debug(errorMessage);
-                                throw new RuntimeException(errorMessage); // Throw an exception
-                                // for status code 409
-                            } else {
-                                logger.debug("Document added with status: {}", statusCode);
-                            }
-                        } else {
-                            logger.warn("Received a null response or null status code for a document operation.");
+                        CosmosBulkItemResponse itemResponse = response.getResponse();
+                        if (itemResponse != null && itemResponse.isSuccessStatusCode()) {
+                            logger.debug("Document added with status: {}", itemResponse.getStatusCode());
+                            return;
                         }
+                        // Retrieve the ID associated with the failed operation
+                        String documentId = itemOperationsWithIds.stream()
+                                .filter(pair -> pair.getValue().equals(response.getOperation()))
+                                .findFirst()
+                                .map(ImmutablePair::getKey)
+                                .orElse("Unknown ID"); // Fallback if the ID can't be found
+                        if (itemResponse != null && itemResponse.getStatusCode() == 409) {
+                            throw new RuntimeException(String.format("Duplicate document id: %s", documentId));
+                        }
+                        throw bulkOperationFailed("add", documentId, response);
                     })
                     .doOnError(error -> logger.debug("Error adding document: {}", error.getMessage()))
                     .doOnComplete(() -> logger.debug("Bulk operation completed successfully."))
@@ -372,15 +369,32 @@ public class AbstractAzureCosmosDBNoSqlEmbeddingStore implements EmbeddingStore<
             // Flux
             this.container
                     .executeBulkOperations(Flux.fromIterable(itemOperations))
-                    .doOnNext(response -> logger.debug(
-                            "Document deleted with status: {}",
-                            response.getResponse().getStatusCode()))
+                    .doOnNext(response -> {
+                        CosmosBulkItemResponse itemResponse = response.getResponse();
+                        // 404 means that there is nothing to delete
+                        if (itemResponse == null
+                                || (!itemResponse.isSuccessStatusCode() && itemResponse.getStatusCode() != 404)) {
+                            throw bulkOperationFailed(
+                                    "delete", response.getOperation().getId(), response);
+                        }
+                        logger.debug("Document deleted with status: {}", itemResponse.getStatusCode());
+                    })
                     .doOnError(error -> logger.debug("Error deleting document: {}", error.getMessage()))
                     .blockLast();
         } catch (Exception e) {
             logger.debug("Exception while deleting documents: {}", e.getMessage(), e);
             throw e;
         }
+    }
+
+    private static AzureCosmosDBNoSqlRuntimeException bulkOperationFailed(
+            String operation, String documentId, CosmosBulkOperationResponse<?> response) {
+        String message = String.format("Failed to %s document with id: %s", operation, documentId);
+        if (response.getResponse() != null) {
+            message += ", status: " + response.getResponse().getStatusCode();
+        }
+        // The response is missing when the request as a whole failed, for example because it is too large
+        return new AzureCosmosDBNoSqlRuntimeException(message, response.getException());
     }
 
     public void deleteContainer() {
