@@ -21,16 +21,19 @@ import static org.bson.codecs.configuration.CodecRegistries.fromRegistries;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.MongoCommandException;
 import com.mongodb.MongoDriverInformation;
+import com.mongodb.bulk.BulkWriteResult;
 import com.mongodb.client.AggregateIterable;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.CreateCollectionOptions;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.ReplaceOneModel;
+import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.SearchIndexModel;
 import com.mongodb.client.model.SearchIndexType;
+import com.mongodb.client.model.WriteModel;
 import com.mongodb.client.model.search.VectorSearchOptions;
-import com.mongodb.client.result.InsertManyResult;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
@@ -384,17 +387,19 @@ public class MongoDbEmbeddingStore implements EmbeddingStore<TextSegment> {
             return;
         }
 
-        List<MongoDbDocument> documents = new ArrayList<>(ids.size());
+        // a document with the same id is replaced
+        ReplaceOptions upsert = new ReplaceOptions().upsert(true);
+        List<WriteModel<MongoDbDocument>> writes = new ArrayList<>(ids.size());
         for (int i = 0; i < ids.size(); i++) {
             String id = ids.get(i);
             MongoDbDocument document =
                     toMongoDbDocument(id, embeddings.get(i), embedded == null ? null : embedded.get(i));
-            documents.add(document);
+            writes.add(new ReplaceOneModel<>(Filters.eq("_id", id), document, upsert));
         }
 
-        InsertManyResult result = collection.insertMany(documents);
+        BulkWriteResult result = collection.bulkWrite(writes);
         if (!result.wasAcknowledged()) {
-            String errMsg = String.format("[MongoDbEmbeddingStore] Add document failed, Document=%s", documents);
+            String errMsg = String.format("[MongoDbEmbeddingStore] Add document failed, ids=%s", ids);
             log.error(errMsg);
             throw new RuntimeException(errMsg);
         }

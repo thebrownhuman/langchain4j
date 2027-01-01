@@ -115,6 +115,64 @@ class MongoDbEmbeddingStoreMiscIT {
     }
 
     @Test
+    void should_replace_embedding_when_id_already_exists() {
+        // given
+        fixture = new MongoDbTestFixture(createClient()).initialize();
+
+        Embedding oldEmbedding = embeddingModel().embed("old text").content();
+        Embedding newEmbedding =
+                embeddingModel().embed("a completely different subject").content();
+        TextSegment oldSegment =
+                TextSegment.from("old text", Metadata.from("name", "old").put("city", "Paris"));
+        TextSegment newSegment = TextSegment.from("new text", Metadata.from("name", "new"));
+        TextSegment otherSegment = TextSegment.from("other text", Metadata.from("name", "other"));
+        embeddingStore().addAll(List.of("id-1"), List.of(oldEmbedding), List.of(oldSegment));
+
+        // when
+        embeddingStore()
+                .addAll(
+                        List.of("id-1", "id-2"),
+                        List.of(newEmbedding, oldEmbedding),
+                        List.of(newSegment, otherSegment));
+
+        // then
+        EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
+                .queryEmbedding(newEmbedding)
+                .maxResults(10)
+                .build();
+        awaitUntilAsserted(() -> {
+            List<EmbeddingMatch<TextSegment>> matches =
+                    embeddingStore().search(searchRequest).matches();
+            assertThat(matches).extracting(EmbeddingMatch::embeddingId).containsExactly("id-1", "id-2");
+            assertThat(matches).extracting(EmbeddingMatch::embedded).containsExactly(newSegment, otherSegment);
+            assertThat(matches).extracting(EmbeddingMatch::embedding).containsExactly(newEmbedding, oldEmbedding);
+        });
+    }
+
+    @Test
+    void should_replace_embedding_without_segment_when_id_already_exists() {
+        // given
+        fixture = new MongoDbTestFixture(createClient()).initialize();
+
+        Embedding oldEmbedding = embeddingModel().embed("old text").content();
+        Embedding newEmbedding = embeddingModel().embed("new text").content();
+        embeddingStore().add("id-1", oldEmbedding);
+
+        // when
+        embeddingStore().add("id-1", newEmbedding);
+
+        // then
+        EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
+                .queryEmbedding(newEmbedding)
+                .maxResults(10)
+                .build();
+        awaitUntilAsserted(
+                () -> assertThat(embeddingStore().search(searchRequest).matches())
+                        .extracting(EmbeddingMatch::embedding)
+                        .containsExactly(newEmbedding));
+    }
+
+    @Test
     void should_return_max_results_of_filtered_documents_when_other_documents_are_more_similar() {
         // given
         fixture = new MongoDbTestFixture(createClient()).initialize();
@@ -140,8 +198,8 @@ class MongoDbEmbeddingStoreMiscIT {
                 .queryEmbedding(queryEmbedding)
                 .maxResults(segments.size())
                 .build();
-        awaitUntilAsserted(() -> assertThat(embeddingStore().search(unfilteredRequest).matches())
-                .hasSize(segments.size()));
+        awaitUntilAsserted(() ->
+                assertThat(embeddingStore().search(unfilteredRequest).matches()).hasSize(segments.size()));
         assertThat(embeddingStore().search(unfilteredRequest).matches().subList(0, 5))
                 .allSatisfy(match -> assertThat(match.embedded().metadata().getString("userId"))
                         .isEqualTo("bob"));
@@ -158,9 +216,9 @@ class MongoDbEmbeddingStoreMiscIT {
 
         // then
         assertThat(matches).hasSize(5);
-        assertThat(matches).allSatisfy(match -> assertThat(
-                        match.embedded().metadata().getString("userId"))
-                .isEqualTo("alice"));
+        assertThat(matches)
+                .allSatisfy(match -> assertThat(match.embedded().metadata().getString("userId"))
+                        .isEqualTo("alice"));
     }
 
     @Test
@@ -177,9 +235,10 @@ class MongoDbEmbeddingStoreMiscIT {
                 .filter(metadataKey("userId").isEqualTo("alice"))
                 .maxResults(5)
                 .build();
-        awaitUntilAsserted(() -> assertThat(embeddingStore().search(searchRequest).matches())
-                .extracting(EmbeddingMatch::embeddingId)
-                .containsExactly(id));
+        awaitUntilAsserted(
+                () -> assertThat(embeddingStore().search(searchRequest).matches())
+                        .extracting(EmbeddingMatch::embeddingId)
+                        .containsExactly(id));
 
         // the vector search index is updated asynchronously, so it still holds "alice" for a short time
         fixture.getDatabase()
@@ -201,14 +260,15 @@ class MongoDbEmbeddingStoreMiscIT {
                 .initialize(builder -> builder.filter(Filters.eq("metadata.test-key", "test-value")));
 
         String query = "What is the capital of France?";
-        TextSegment matchingBoth =
-                TextSegment.from("Lyon is a city", Metadata.from("test-key", "test-value").put("userId", "alice"));
+        TextSegment matchingBoth = TextSegment.from(
+                "Lyon is a city", Metadata.from("test-key", "test-value").put("userId", "alice"));
         TextSegment matchingBuilderFilterOnly =
                 TextSegment.from(query, Metadata.from("test-key", "test-value").put("userId", "bob"));
         TextSegment matchingRequestFilterOnly =
                 TextSegment.from(query, Metadata.from("test-key", "other-value").put("userId", "alice"));
         List<TextSegment> segments = List.of(matchingBoth, matchingBuilderFilterOnly, matchingRequestFilterOnly);
-        List<String> ids = embeddingStore().addAll(embeddingModel().embedAll(segments).content(), segments);
+        List<String> ids =
+                embeddingStore().addAll(embeddingModel().embedAll(segments).content(), segments);
 
         EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
                 .queryEmbedding(embeddingModel().embed(query).content())
