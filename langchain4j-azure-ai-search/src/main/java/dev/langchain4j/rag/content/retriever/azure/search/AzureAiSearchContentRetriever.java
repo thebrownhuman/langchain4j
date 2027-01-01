@@ -170,13 +170,16 @@ public class AzureAiSearchContentRetriever extends AbstractAzureAiSearchEmbeddin
             documents.add(document);
         }
 
-        List<IndexingResult> indexingResults =
-                searchClient.indexDocuments(toUploadBatch(documents)).getResults();
-        for (IndexingResult indexingResult : indexingResults) {
-            if (!indexingResult.isSucceeded()) {
-                throw new AzureAiSearchRuntimeException("Failed to add content: " + indexingResult.getErrorMessage());
-            } else {
-                log.debug("Added content: {}", indexingResult.getKey());
+        for (IndexDocumentsBatch batch : split(toUploadBatch(documents))) {
+            List<IndexingResult> indexingResults =
+                    searchClient.indexDocuments(batch).getResults();
+            for (IndexingResult indexingResult : indexingResults) {
+                if (!indexingResult.isSucceeded()) {
+                    throw new AzureAiSearchRuntimeException(
+                            "Failed to add content: " + indexingResult.getErrorMessage());
+                } else {
+                    log.debug("Added content: {}", indexingResult.getKey());
+                }
             }
         }
     }
@@ -263,14 +266,15 @@ public class AzureAiSearchContentRetriever extends AbstractAzureAiSearchEmbeddin
     private List<Content> mapResultsToContentList(
             SearchPagedIterable searchResults, AzureAiSearchQueryType azureAiSearchQueryType, double minScore) {
         List<Content> result = new ArrayList<>();
-        getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, filter).forEach(embeddingMatch -> {
-            Content content = Content.from(
-                    embeddingMatch.embedded(),
-                    Map.of(
-                            ContentMetadata.SCORE, embeddingMatch.score(),
-                            ContentMetadata.EMBEDDING_ID, embeddingMatch.embeddingId()));
-            result.add(content);
-        });
+        getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, filter)
+                .forEach(embeddingMatch -> {
+                    Content content = Content.from(
+                            embeddingMatch.embedded(),
+                            Map.of(
+                                    ContentMetadata.SCORE, embeddingMatch.score(),
+                                    ContentMetadata.EMBEDDING_ID, embeddingMatch.embeddingId()));
+                    result.add(content);
+                });
         return result;
     }
 

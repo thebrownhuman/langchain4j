@@ -22,6 +22,8 @@ import dev.langchain4j.rag.content.retriever.azure.search.AzureAiSearchQueryType
 import dev.langchain4j.rag.content.retriever.azure.search.DefaultAzureAiSearchFilterMapper;
 import dev.langchain4j.store.embedding.*;
 import dev.langchain4j.store.embedding.filter.Filter;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
@@ -55,6 +57,10 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
     private boolean createOrUpdateIndex;
 
     private SearchIndexClient searchIndexClient;
+
+    // see https://learn.microsoft.com/en-us/azure/search/search-limits-quotas-capacity#api-request-limits
+    private static final int MAX_ACTIONS_PER_REQUEST = 1000;
+    private static final int MAX_REQUEST_BYTES = 15_000_000; // the limit is 16 MB
 
     protected SearchClient searchClient;
 
@@ -277,7 +283,7 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             document.put(DEFAULT_FIELD_ID, id);
             actions.add(new IndexAction().setActionType(IndexActionType.DELETE).setAdditionalProperties(document));
         }
-        searchClient.indexDocuments(new IndexDocumentsBatch(actions));
+        split(new IndexDocumentsBatch(actions)).forEach(searchClient::indexDocuments);
     }
 
     @Override
@@ -493,14 +499,47 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             }
             documents.add(document);
         }
-        List<IndexingResult> indexingResults =
-                searchClient.indexDocuments(toUploadBatch(documents)).getResults();
-        for (IndexingResult indexingResult : indexingResults) {
-            if (!indexingResult.isSucceeded()) {
-                throw new AzureAiSearchRuntimeException("Failed to add embedding: " + indexingResult.getErrorMessage());
-            } else {
-                log.debug("Added embedding: {}", indexingResult.getKey());
+        for (IndexDocumentsBatch batch : split(toUploadBatch(documents))) {
+            List<IndexingResult> indexingResults =
+                    searchClient.indexDocuments(batch).getResults();
+            for (IndexingResult indexingResult : indexingResults) {
+                if (!indexingResult.isSucceeded()) {
+                    throw new AzureAiSearchRuntimeException(
+                            "Failed to add embedding: " + indexingResult.getErrorMessage());
+                } else {
+                    log.debug("Added embedding: {}", indexingResult.getKey());
+                }
             }
+        }
+    }
+
+    /**
+     * Splits a batch into as many batches as needed to stay within the limits of Azure AI Search.
+     */
+    protected static List<IndexDocumentsBatch> split(IndexDocumentsBatch batch) {
+        List<IndexDocumentsBatch> batches = new ArrayList<>();
+        List<IndexAction> actions = new ArrayList<>();
+        long bytes = 0;
+        for (IndexAction action : batch.getActions()) {
+            int actionBytes = sizeInBytes(action);
+            if (!actions.isEmpty()
+                    && (actions.size() == MAX_ACTIONS_PER_REQUEST || bytes + actionBytes > MAX_REQUEST_BYTES)) {
+                batches.add(new IndexDocumentsBatch(actions));
+                actions = new ArrayList<>();
+                bytes = 0;
+            }
+            actions.add(action);
+            bytes += actionBytes;
+        }
+        batches.add(new IndexDocumentsBatch(actions));
+        return batches;
+    }
+
+    private static int sizeInBytes(IndexAction action) {
+        try {
+            return action.toJsonBytes().length;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
