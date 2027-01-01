@@ -27,6 +27,7 @@ class LocalWeaviateEmbeddingStoreRemoveIT extends EmbeddingStoreWithRemovalIT {
             .host(weaviate.getHost())
             .port(weaviate.getFirstMappedPort())
             .objectClass("Test" + randomUUID().replace("-", ""))
+            .avoidDups(false) // the tests store the same text several times
             .metadataKeys(Arrays.asList("id", "type"))
             .build();
 

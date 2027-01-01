@@ -175,6 +175,19 @@ public class WeaviateEmbeddingStore implements EmbeddingStore<TextSegment> {
     }
 
     @Override
+    public List<String> addAll(List<Embedding> embeddings, List<TextSegment> embedded) {
+        if (!avoidDups || isNullOrEmpty(embedded)) {
+            return EmbeddingStore.super.addAll(embeddings, embedded);
+        }
+
+        List<String> ids = embedded.stream()
+                .map(segment -> segment == null ? randomUUID() : generateUUIDFrom(segment.text()))
+                .collect(toList());
+        addAll(ids, embeddings, embedded);
+        return ids;
+    }
+
+    @Override
     public void removeAll(Collection<String> ids) {
         if (isNullOrEmpty(ids)) {
             return;
@@ -488,7 +501,8 @@ public class WeaviateEmbeddingStore implements EmbeddingStore<TextSegment> {
             return true;
         }
 
-        Result<WeaviateClass> result = client.schema().classGetter().withClassName(objectClass).run();
+        Result<WeaviateClass> result =
+                client.schema().classGetter().withClassName(objectClass).run();
         if (result.hasErrors()) {
             throw new IllegalArgumentException(result.getError().getMessages().stream()
                     .map(WeaviateErrorMessage::getMessage)
@@ -610,7 +624,8 @@ public class WeaviateEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         public String toString() {
-            return "WeaviateEmbeddingStore.WeaviateEmbeddingStoreBuilder(apiKey=" + (this.apiKey == null ? null : "********") + ", scheme="
+            return "WeaviateEmbeddingStore.WeaviateEmbeddingStoreBuilder(apiKey="
+                    + (this.apiKey == null ? null : "********") + ", scheme="
                     + this.scheme + ", host=" + this.host + ", port=" + this.port + ", useGrpcForInserts="
                     + this.useGrpcForInserts + ", securedGrpc=" + this.securedGrpc + ", grpcPort=" + this.grpcPort
                     + ", objectClass=" + this.objectClass + ", avoidDups=" + this.avoidDups + ", consistencyLevel="

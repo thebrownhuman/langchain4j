@@ -1,5 +1,6 @@
 package dev.langchain4j.store.embedding.vespa;
 
+import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
 import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -146,5 +147,51 @@ class VespaEmbeddingStoreIT extends EmbeddingStoreWithoutMetadataIT {
         } catch (URISyntaxException | IOException e) {
             throw new RuntimeException("Failed to deploy Vespa application", e);
         }
+    }
+
+    @Test
+    void should_avoid_duplicates_by_default() {
+        // given
+        TextSegment segment1 = TextSegment.from("first text");
+        TextSegment segment2 = TextSegment.from("second text");
+        List<Embedding> embeddings =
+                embeddingModel().embedAll(List.of(segment1, segment2)).content();
+
+        // when
+        List<String> ids = embeddingStore().addAll(embeddings, List.of(segment1, segment2));
+        List<String> idsOfSameSegments = embeddingStore().addAll(embeddings, List.of(segment1, segment2));
+        String idOfSameSegment = embeddingStore().add(embeddings.get(0), segment1);
+
+        // then
+        assertThat(idsOfSameSegments).isEqualTo(ids);
+        assertThat(idOfSameSegment).isEqualTo(ids.get(0));
+        awaitUntilAsserted(() -> assertThat(getAllEmbeddings())
+                .extracting(EmbeddingMatch::embeddingId)
+                .containsExactlyInAnyOrderElementsOf(ids));
+    }
+
+    @Test
+    void should_not_avoid_duplicates_when_disabled() {
+        // given
+        EmbeddingStore<TextSegment> store = VespaEmbeddingStore.builder()
+                .url(String.format("http://%s:%d", vespa.getHost(), vespa.getMappedPort(8080)))
+                .avoidDups(false)
+                .build();
+        TextSegment segment = TextSegment.from("first text");
+        Embedding embedding = embeddingModel().embed(segment).content();
+
+        // when
+        String id1 = store.addAll(List.of(embedding), List.of(segment)).get(0);
+        String id2 = store.addAll(List.of(embedding), List.of(segment)).get(0);
+
+        // then
+        assertThat(id1).isNotEqualTo(id2);
+        awaitUntilAsserted(() -> assertThat(store.search(EmbeddingSearchRequest.builder()
+                                .queryEmbedding(embedding)
+                                .maxResults(10)
+                                .build())
+                        .matches())
+                .extracting(EmbeddingMatch::embeddingId)
+                .containsExactlyInAnyOrder(id1, id2));
     }
 }
