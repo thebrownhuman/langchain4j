@@ -10,13 +10,14 @@ import java.util.Map;
 /**
  * Tells a planner that invokes an agent whenever the values it reads change, like the peer-to-peer and the blackboard
  * ones, whether that agent has to run: it does when all its arguments are in the scope and one of them changed since
- * it last started.
+ * it last started. An argument that is optional or has a default value doesn't have to be in the scope.
  */
 @Internal
 public final class AgentActivator {
 
     private final AgentInstance agent;
     private final List<String> argumentNames;
+    private final List<String> mandatoryArgumentNames;
 
     private volatile boolean executing = false;
     private volatile boolean shouldExecute = true;
@@ -24,6 +25,10 @@ public final class AgentActivator {
     public AgentActivator(AgentInstance agent) {
         this.agent = agent;
         this.argumentNames = agent.arguments().stream().map(AgentArgument::name).toList();
+        this.mandatoryArgumentNames = agent.arguments().stream()
+                .filter(argument -> argument.defaultValue() == null && !argument.isOptional())
+                .map(AgentArgument::name)
+                .toList();
     }
 
     public AgentInstance agent() {
@@ -37,7 +42,7 @@ public final class AgentActivator {
     public boolean canActivate(PlanningContext planningContext) {
         return !executing
                 && shouldExecute
-                && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
+                && mandatoryArgumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
                 && planningContext.isActive(agent);
     }
 
@@ -87,6 +92,7 @@ public final class AgentActivator {
      * @return how many of the agents of the given activators are executing
      */
     public static int executing(Map<String, AgentActivator> activators) {
-        return (int) activators.values().stream().filter(AgentActivator::isExecuting).count();
+        return (int)
+                activators.values().stream().filter(AgentActivator::isExecuting).count();
     }
 }
