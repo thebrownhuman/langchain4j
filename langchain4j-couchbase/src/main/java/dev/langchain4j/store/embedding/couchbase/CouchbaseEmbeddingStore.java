@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import com.couchbase.client.java.Bucket;
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.manager.search.SearchIndex;
+import com.couchbase.client.java.search.SearchOptions;
 import com.couchbase.client.java.search.SearchRequest;
 import com.couchbase.client.java.search.result.SearchResult;
 import com.couchbase.client.java.search.vector.VectorQuery;
@@ -15,12 +16,11 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.store.embedding.*;
-import reactor.util.annotation.NonNull;
-import reactor.util.annotation.Nullable;
-
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
+import reactor.util.annotation.NonNull;
+import reactor.util.annotation.Nullable;
 
 /**
  * Represents a <a href="https://www.couchbase.com/">Couchbase</a> index as an embedding store.
@@ -56,19 +56,8 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
             String scopeName,
             String collectionName,
             String searchIndexName,
-            Integer dimensions
-    ) {
-        this(
-                clusterUrl,
-                username,
-                password,
-                bucketName,
-                scopeName,
-                collectionName,
-                searchIndexName,
-                dimensions,
-                10
-        );
+            Integer dimensions) {
+        this(clusterUrl, username, password, bucketName, scopeName, collectionName, searchIndexName, dimensions, 10);
     }
 
     /**
@@ -93,8 +82,7 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
             String collectionName,
             String searchIndexName,
             Integer dimensions,
-            Integer bucketTimeout
-    ) {
+            Integer bucketTimeout) {
         this.cluster = Cluster.connect(clusterUrl, username, password);
         Bucket bucket = cluster.bucket(bucketName);
         bucket.waitUntilReady(Duration.ofSeconds(bucketTimeout));
@@ -102,7 +90,8 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
         this.collection = bucket.scope(scopeName).collection(collectionName);
         this.searchIndex = searchIndexName;
 
-        if (cluster.searchIndexes().getAllIndexes().stream().noneMatch(i -> i.name().equals(searchIndexName))) {
+        if (cluster.searchIndexes().getAllIndexes().stream()
+                .noneMatch(i -> i.name().equals(searchIndexName))) {
             HashMap<String, Object> sourceParams = new HashMap<>();
             HashMap<String, Object> params = new HashMap<>();
             params.put("doc_config", docConfig());
@@ -117,8 +106,7 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
                     bucketName,
                     sourceParams,
                     "gocbcore",
-                    planParams
-            );
+                    planParams);
             cluster.searchIndexes().upsertIndex(index);
         }
     }
@@ -224,7 +212,10 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public String add(@NonNull Embedding embedding, @Nullable TextSegment textSegment) {
-        return addAll(Collections.singletonList(embedding), textSegment == null ? null : Collections.singletonList(textSegment)).get(0);
+        return addAll(
+                        Collections.singletonList(embedding),
+                        textSegment == null ? null : Collections.singletonList(textSegment))
+                .get(0);
     }
 
     @Override
@@ -265,7 +256,8 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public void removeAll() {
-        cluster.query(String.format(REMOVE_QUERY_PATTERN, collection.bucketName(), collection.scopeName(), collection.name(), "true"));
+        cluster.query(String.format(
+                REMOVE_QUERY_PATTERN, collection.bucketName(), collection.scopeName(), collection.name(), "true"));
     }
 
     /**
@@ -279,13 +271,14 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
                     "CouchbaseEmbeddingStore does not support EmbeddingSearchRequest.filter(). "
                             + "Use an embedding store that supports filtering by metadata.");
         }
-        VectorQuery vectorQuery = VectorQuery.create("vector", request.queryEmbedding().vector())
-                .numCandidates(request.maxResults());
+        VectorQuery vectorQuery =
+                VectorQuery.create("vector", request.queryEmbedding().vector()).numCandidates(request.maxResults());
 
         SearchResult searchResult = cluster.search(
                 searchIndex,
-                SearchRequest.create(VectorSearch.create(vectorQuery.numCandidates(request.maxResults())))
-        );
+                SearchRequest.create(VectorSearch.create(vectorQuery.numCandidates(request.maxResults()))),
+                // without a limit, Couchbase returns at most 10 rows
+                SearchOptions.searchOptions().limit(request.maxResults()));
         List<EmbeddingMatch<TextSegment>> matches = searchResult.rows().stream()
                 .filter(Objects::nonNull)
                 // filtering out documents that appeared in the index before they were persisted onto collection
@@ -297,11 +290,13 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
                     }
                     Embedding embedding = new Embedding(data.getVector());
                     return new EmbeddingMatch<>(
-                            RelevanceScore.fromCosineSimilarity(CosineSimilarity.between(embedding, request.queryEmbedding())),
+                            RelevanceScore.fromCosineSimilarity(
+                                    CosineSimilarity.between(embedding, request.queryEmbedding())),
                             row.id(),
                             embedding,
-                            data.getText() == null ? null : new TextSegment(data.getText(), new Metadata(data.getMetadata()))
-                    );
+                            data.getText() == null
+                                    ? null
+                                    : new TextSegment(data.getText(), new Metadata(data.getMetadata())));
                 })
                 .filter(r -> r.score() >= request.minScore())
                 .collect(Collectors.toList());
@@ -325,8 +320,7 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
         Integer dimensions;
         Integer bucketTimeout = 10;
 
-        public Builder() {
-        }
+        public Builder() {}
 
         public Builder clusterUrl(String clusterUrl) {
             this.clusterUrl = clusterUrl;
@@ -383,8 +377,7 @@ public class CouchbaseEmbeddingStore implements EmbeddingStore<TextSegment> {
                     collectionName,
                     searchIndexName,
                     dimensions,
-                    bucketTimeout
-            );
+                    bucketTimeout);
         }
     }
 }
