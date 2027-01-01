@@ -93,6 +93,10 @@ Supported filter operations:
 - Collection: `isIn`, `isNotIn`
 - Logical: `and`, `or`, `not`
 
+When the store creates the index, it maps `String` metadata values so that they are compared as a whole, including values
+that look like a date (`"2024-01-15"`) and values longer than 256 characters. The mapping of an existing index is not
+changed. To get it there, recreate the index and add the embeddings again.
+
 ### Removal Operations
 
 Remove embeddings by ID:

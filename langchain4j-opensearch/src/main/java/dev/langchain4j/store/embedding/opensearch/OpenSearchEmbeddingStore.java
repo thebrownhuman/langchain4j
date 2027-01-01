@@ -37,6 +37,7 @@ import org.opensearch.client.opensearch._types.ErrorCause;
 import org.opensearch.client.opensearch._types.InlineScript;
 import org.opensearch.client.opensearch._types.OpenSearchException;
 import org.opensearch.client.opensearch._types.mapping.DynamicMapping;
+import org.opensearch.client.opensearch._types.mapping.DynamicTemplate;
 import org.opensearch.client.opensearch._types.mapping.Property;
 import org.opensearch.client.opensearch._types.mapping.TextProperty;
 import org.opensearch.client.opensearch._types.mapping.TypeMapping;
@@ -65,6 +66,11 @@ import software.amazon.awssdk.regions.Region;
  */
 public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
 
+    /**
+     * Lucene rejects terms longer than 32766 bytes, and a character takes up to 4 bytes in UTF-8.
+     */
+    private static final int METADATA_KEYWORD_IGNORE_ABOVE = 8191;
+
     private static final Logger log = LoggerFactory.getLogger(OpenSearchEmbeddingStore.class);
 
     private final String indexName;
@@ -92,7 +98,8 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
         OpenSearchTransport transport = ApacheHttpClient5TransportBuilder.builder(openSearchHost)
                 .setMapper(new JacksonJsonpMapper())
                 .setRequestConfigCallback(requestConfig ->
-                        // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second time
+                        // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second
+                        // time
                         requestConfig.setContentCompressionEnabled(false))
                 .setHttpClientConfigCallback(httpClientBuilder -> {
                     if (!isNullOrBlank(apiKey)) {
@@ -406,9 +413,17 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
         Map<String, Property> properties = new HashMap<>(4);
         properties.put("text", Property.of(p -> p.text(TextProperty.of(t -> t))));
         properties.put("vector", Property.of(p -> p.knnVector(k -> k.dimension(dimension))));
-        // Add metadata field with dynamic mapping and keyword sub-field for string values
         properties.put("metadata", Property.of(p -> p.object(o -> o.dynamic(DynamicMapping.True))));
-        return TypeMapping.of(c -> c.properties(properties));
+        // OpenSearchMetadataFilterMapper compares String values with the "keyword" sub-field. The default dynamic
+        // mapping does not create it for strings that look like a date, and leaves it empty for strings longer than
+        // 256 characters.
+        DynamicTemplate metadataStrings = DynamicTemplate.of(t -> t.pathMatch("metadata.*")
+                .matchMappingType("string")
+                .mapping(m -> m.text(text -> text.fields(
+                        "keyword", Property.of(p -> p.keyword(k -> k.ignoreAbove(METADATA_KEYWORD_IGNORE_ABOVE)))))));
+        return TypeMapping.of(c -> c.properties(properties)
+                .dateDetection(false)
+                .dynamicTemplates(List.of(Map.of("metadata_strings", metadataStrings))));
     }
 
     private void bulk(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded) throws IOException {

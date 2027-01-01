@@ -8,10 +8,12 @@ import dev.langchain4j.store.embedding.filter.logical.Or;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import org.opensearch.client.json.JsonData;
 import org.opensearch.client.opensearch._types.FieldValue;
 import org.opensearch.client.opensearch._types.query_dsl.BoolQuery;
 import org.opensearch.client.opensearch._types.query_dsl.Query;
+import org.opensearch.client.opensearch._types.query_dsl.RangeQuery;
 
 class OpenSearchMetadataFilterMapper {
 
@@ -60,37 +62,57 @@ class OpenSearchMetadataFilterMapper {
 
     private static Query mapNotEqual(IsNotEqualTo isNotEqualTo) {
         return new Query.Builder()
-                .bool(b -> b.mustNot(
-                        mn -> mn.term(t -> t.field(formatKey(isNotEqualTo.key(), isNotEqualTo.comparisonValue()))
+                .bool(b -> b.mustNot(mn ->
+                        mn.term(t -> t.field(formatKey(isNotEqualTo.key(), isNotEqualTo.comparisonValue()))
                                 .value(toFieldValue(isNotEqualTo.comparisonValue())))))
                 .build();
     }
 
     private static Query mapGreaterThan(IsGreaterThan isGreaterThan) {
-        return new Query.Builder()
-                .bool(b -> b.filter(f -> f.range(r -> r.field(METADATA_PREFIX + isGreaterThan.key())
-                        .gt(JsonData.of(isGreaterThan.comparisonValue())))))
-                .build();
+        return mapRange(isGreaterThan.key(), isGreaterThan.comparisonValue(), (range, value) -> range.gt(value));
     }
 
     private static Query mapGreaterThanOrEqual(IsGreaterThanOrEqualTo isGreaterThanOrEqualTo) {
-        return new Query.Builder()
-                .bool(b -> b.filter(f -> f.range(r -> r.field(METADATA_PREFIX + isGreaterThanOrEqualTo.key())
-                        .gte(JsonData.of(isGreaterThanOrEqualTo.comparisonValue())))))
-                .build();
+        return mapRange(
+                isGreaterThanOrEqualTo.key(),
+                isGreaterThanOrEqualTo.comparisonValue(),
+                (range, value) -> range.gte(value));
     }
 
     private static Query mapLessThan(IsLessThan isLessThan) {
-        return new Query.Builder()
-                .bool(b -> b.filter(f -> f.range(r ->
-                        r.field(METADATA_PREFIX + isLessThan.key()).lt(JsonData.of(isLessThan.comparisonValue())))))
-                .build();
+        return mapRange(isLessThan.key(), isLessThan.comparisonValue(), (range, value) -> range.lt(value));
     }
 
     private static Query mapLessThanOrEqual(IsLessThanOrEqualTo isLessThanOrEqualTo) {
+        return mapRange(
+                isLessThanOrEqualTo.key(), isLessThanOrEqualTo.comparisonValue(), (range, value) -> range.lte(value));
+    }
+
+    private static Query mapRange(
+            String key, Object comparisonValue, BiFunction<RangeQuery.Builder, JsonData, RangeQuery.Builder> operator) {
+        String field = METADATA_PREFIX + key;
+        String comparisonField = formatKey(key, comparisonValue);
+        Query range = rangeQuery(comparisonField, comparisonValue, operator);
+        if (comparisonField.equals(field)) {
+            return new Query.Builder().bool(b -> b.filter(range)).build();
+        }
+        // In an index that was created without the mapping of OpenSearchEmbeddingStore, strings that look like a date
+        // are mapped to a date field that has no "keyword" sub-field, so the field itself is compared.
+        Query rangeWithoutKeyword = new Query.Builder()
+                .bool(b -> b.filter(rangeQuery(field, comparisonValue, operator))
+                        .mustNot(mn -> mn.exists(e -> e.field(comparisonField))))
+                .build();
         return new Query.Builder()
-                .bool(b -> b.filter(f -> f.range(r -> r.field(METADATA_PREFIX + isLessThanOrEqualTo.key())
-                        .lte(JsonData.of(isLessThanOrEqualTo.comparisonValue())))))
+                .bool(b -> b.should(range).should(rangeWithoutKeyword))
+                .build();
+    }
+
+    private static Query rangeQuery(
+            String field,
+            Object comparisonValue,
+            BiFunction<RangeQuery.Builder, JsonData, RangeQuery.Builder> operator) {
+        return new Query.Builder()
+                .range(r -> operator.apply(r.field(field), JsonData.of(comparisonValue)))
                 .build();
     }
 
