@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.typed;
 
 import dev.langchain4j.store.embedding.AbstractPgVectorHibernateEmbeddingStoreIT;
+import dev.langchain4j.store.embedding.generic.NegatedFilters;
 import dev.langchain4j.store.embedding.hibernate.EmbeddedText;
 import dev.langchain4j.store.embedding.hibernate.EmbeddingVector;
 import dev.langchain4j.store.embedding.hibernate.HibernateEmbeddingStore;
@@ -17,6 +18,7 @@ import org.hibernate.cfg.SchemaToolingSettings;
 import org.hibernate.tool.schema.Action;
 import org.hibernate.tool.schema.SourceType;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers
@@ -36,6 +38,11 @@ class PgVectorHibernateEmbeddingStoreWithColumnsFilteringIT extends AbstractPgVe
         embeddingStore = HibernateEmbeddingStore.builder(EntityWithColumns.class)
                 .sessionFactory(sessionFactory)
                 .build();
+    }
+
+    @Test
+    void should_match_entries_without_the_key_in_negated_filters() {
+        NegatedFilters.assertEntriesWithoutKeyAreMatched(embeddingStore(), embeddingModel());
     }
 
     @Entity(name = "EntityWithColumns")

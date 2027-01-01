@@ -179,4 +179,9 @@ class CockroachDBHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT
             withDatabaseKind.close();
         }
     }
+
+    @Test
+    void should_match_entries_without_the_key_in_negated_filters() {
+        NegatedFilters.assertEntriesWithoutKeyAreMatched(embeddingStore(), embeddingModel());
+    }
 }

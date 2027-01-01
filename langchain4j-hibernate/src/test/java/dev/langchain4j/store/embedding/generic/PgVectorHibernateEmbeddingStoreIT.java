@@ -199,4 +199,9 @@ class PgVectorHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
     void should_match_metadata_keys_with_json_path_characters_as_plain_keys() {
         JsonPathMetadataKeys.assertKeysAreMatchedAsPlainKeys(embeddingStore(), embeddingModel());
     }
+
+    @Test
+    void should_match_entries_without_the_key_in_negated_filters() {
+        NegatedFilters.assertEntriesWithoutKeyAreMatched(embeddingStore(), embeddingModel());
+    }
 }

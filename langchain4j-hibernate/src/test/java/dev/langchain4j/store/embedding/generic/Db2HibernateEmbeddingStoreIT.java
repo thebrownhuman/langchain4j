@@ -127,4 +127,9 @@ class Db2HibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
     void should_reject_metadata_keys_with_json_path_characters() {
         JsonPathMetadataKeys.assertKeysWithJsonPathCharactersAreRejected(embeddingStore(), embeddingModel());
     }
+
+    @Test
+    void should_match_entries_without_the_key_in_negated_filters() {
+        NegatedFilters.assertEntriesWithoutKeyAreMatched(embeddingStore(), embeddingModel());
+    }
 }

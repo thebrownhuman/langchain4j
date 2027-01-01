@@ -219,7 +219,10 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         this.databaseKind = ensureNotNull(databaseKind, "databaseKind");
         this.jsonPathDatabaseKind = jsonPathDatabaseKindOf(
                 databaseKind,
-                sessionFactory.unwrap(SessionFactoryImplementor.class).getJdbcServices().getDialect());
+                sessionFactory
+                        .unwrap(SessionFactoryImplementor.class)
+                        .getJdbcServices()
+                        .getDialect());
         this.entityClass = ensureNotNull(entityClass, "entityClass");
         this.distanceFunction = ensureNotNull(distanceFunction, "distanceFunction");
         this.queryHints = withDefaultHints(this.databaseKind.defaultQueryHints(), queryHints);
@@ -820,10 +823,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 : criteriaBuilder.isNotNull(embeddingPath);
         final Predicate additonalPredicate =
                 additionalPredicateBuilder == null ? null : additionalPredicateBuilder.apply(root, criteriaBuilder);
-        query.where(
-                additonalPredicate == null
-                        ? predicate
-                        : criteriaBuilder.and(predicate, additonalPredicate));
+        query.where(additonalPredicate == null ? predicate : criteriaBuilder.and(predicate, additonalPredicate));
         if (distanceFunction == DistanceFunction.INNER_PRODUCT) {
             query.orderBy(criteriaBuilder.desc(distance));
         } else {
@@ -908,7 +908,8 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             // so transform the distance to a score with `1 - (distance / 2)`
             case COSINE -> 1d - (distance / 2d);
             // Inner product is in the range [-1..1] for normalized embeddings with higher values being a better match,
-            // so transform it to a score with `(1 + distance) / 2`, which is the cosine score for normalized embeddings.
+            // so transform it to a score with `(1 + distance) / 2`, which is the cosine score for normalized
+            // embeddings.
             // Embeddings that are not normalized can go beyond that range, so the score is limited to [0..1]
             case INNER_PRODUCT -> Math.min(1d, Math.max(0d, (1d + distance) / 2d));
             case NEGATIVE_INNER_PRODUCT -> Math.min(1d, Math.max(0d, (1d - distance) / 2d));
@@ -988,10 +989,11 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         if (isMilvus || databaseKind == DatabaseKind.COCKROACHDB || databaseKind == DatabaseKind.DB2) {
             // Hibernate emulates JSON paths on these databases and does not support quoted members
             if (UNQUOTABLE_JSON_PATH_CHARACTERS.matcher(metadataKey).find()) {
-                throw new IllegalArgumentException("The metadata key '" + metadataKey + "' cannot be used in a filter on "
-                        + (isMilvus ? "Milvus" : databaseKind == DatabaseKind.DB2 ? "DB2" : "CockroachDB")
-                        + ": the characters '.', '[' and ']' and control characters cannot be used in metadata keys"
-                        + " on this database. Use a key without these characters.");
+                throw new IllegalArgumentException(
+                        "The metadata key '" + metadataKey + "' cannot be used in a filter on "
+                                + (isMilvus ? "Milvus" : databaseKind == DatabaseKind.DB2 ? "DB2" : "CockroachDB")
+                                + ": the characters '.', '[' and ']' and control characters cannot be used in metadata keys"
+                                + " on this database. Use a key without these characters.");
             }
             return "$." + metadataKey;
         }
@@ -1063,7 +1065,8 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             final Collection<Object> domainValue = isIn.comparisonValues().stream()
                     .map(value -> toDomainValue(attributeMapping.getJavaType(), value))
                     .collect(Collectors.toList());
-            return criteriaBuilder.in(get(root, isIn.key()), domainValue);
+            final JpaExpression<?> valueExpression = get(root, isIn.key());
+            return criteriaBuilder.and(valueExpression.isNotNull(), criteriaBuilder.in(valueExpression, domainValue));
         } else {
             final Class<?> valueClass = determineValueClass(isIn.comparisonValues());
             final JpaExpression<?> valueExpression;
@@ -1081,7 +1084,8 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 values = isIn.comparisonValues().stream().map(Object::toString).collect(Collectors.toList());
             }
             //noinspection unchecked
-            return criteriaBuilder.in(valueExpression, (Collection<Object>) values);
+            return criteriaBuilder.and(
+                    valueExpression.isNotNull(), criteriaBuilder.in(valueExpression, (Collection<Object>) values));
         }
     }
 
@@ -1152,111 +1156,74 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 createPredicateFromFilter(root, or.right(), criteriaBuilder));
     }
 
-    private <X, Y extends Comparable<? super Y>> JpaPredicate mapGreaterThan(
-            JpaRoot<X> root, HibernateCriteriaBuilder criteriaBuilder, IsGreaterThan isGreaterThan) {
-        final AttributeMapping attributeMapping = metadataAttributeMappings.get(isGreaterThan.key());
-        if (attributeMapping != null) {
-            final Object comparisonValue = isGreaterThan.comparisonValue();
-            if (attributeMapping.getJavaType().getJavaTypeClass() == String.class
-                    && !(comparisonValue instanceof String)) {
-                //noinspection unchecked
-                return criteriaBuilder.greaterThan(
-                        get(root, isGreaterThan.key()).cast((Class<Y>) comparisonValue.getClass()),
-                        (Y) comparisonValue);
-            } else {
-                final Object domainValue = toDomainValue(attributeMapping.getJavaType(), comparisonValue);
-                //noinspection unchecked
-                return criteriaBuilder.greaterThan(get(root, isGreaterThan.key()), (Y) domainValue);
-            }
-        } else {
-            //noinspection unchecked
-            return criteriaBuilder.greaterThan(
-                    criteriaBuilder.jsonValue(
-                            root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isGreaterThan.key(), jsonPathDatabaseKind)),
-                            (Class<Y>) isGreaterThan.comparisonValue().getClass()),
-                    (Y) isGreaterThan.comparisonValue());
-        }
+    private <Y extends Comparable<? super Y>> JpaPredicate mapGreaterThan(
+            JpaRoot<?> root, HibernateCriteriaBuilder criteriaBuilder, IsGreaterThan isGreaterThan) {
+        return this.<Y>mapComparison(
+                root,
+                criteriaBuilder,
+                isGreaterThan.key(),
+                isGreaterThan.comparisonValue(),
+                (expression, value) -> criteriaBuilder.greaterThan(expression, value));
     }
 
-    private <X, Y extends Comparable<? super Y>> JpaPredicate mapGreaterThanOrEqual(
-            JpaRoot<X> root, HibernateCriteriaBuilder criteriaBuilder, IsGreaterThanOrEqualTo isGreaterThanOrEqualTo) {
-        final AttributeMapping attributeMapping = metadataAttributeMappings.get(isGreaterThanOrEqualTo.key());
-        if (attributeMapping != null) {
-            final Object comparisonValue = isGreaterThanOrEqualTo.comparisonValue();
-            if (attributeMapping.getJavaType().getJavaTypeClass() == String.class
-                    && !(comparisonValue instanceof String)) {
-                //noinspection unchecked
-                return criteriaBuilder.greaterThanOrEqualTo(
-                        get(root, isGreaterThanOrEqualTo.key()).cast((Class<Y>) comparisonValue.getClass()),
-                        (Y) comparisonValue);
-            } else {
-                final Object domainValue = toDomainValue(attributeMapping.getJavaType(), comparisonValue);
-                //noinspection unchecked
-                return criteriaBuilder.greaterThanOrEqualTo(get(root, isGreaterThanOrEqualTo.key()), (Y) domainValue);
-            }
-        } else {
-            //noinspection unchecked
-            return criteriaBuilder.greaterThanOrEqualTo(
-                    criteriaBuilder.jsonValue(
-                            root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isGreaterThanOrEqualTo.key(), jsonPathDatabaseKind)),
-                            (Class<Y>) isGreaterThanOrEqualTo.comparisonValue().getClass()),
-                    (Y) isGreaterThanOrEqualTo.comparisonValue());
-        }
+    private <Y extends Comparable<? super Y>> JpaPredicate mapGreaterThanOrEqual(
+            JpaRoot<?> root, HibernateCriteriaBuilder criteriaBuilder, IsGreaterThanOrEqualTo isGreaterThanOrEqualTo) {
+        return this.<Y>mapComparison(
+                root,
+                criteriaBuilder,
+                isGreaterThanOrEqualTo.key(),
+                isGreaterThanOrEqualTo.comparisonValue(),
+                (expression, value) -> criteriaBuilder.greaterThanOrEqualTo(expression, value));
     }
 
-    private <X, Y extends Comparable<? super Y>> JpaPredicate mapLessThan(
-            JpaRoot<X> root, HibernateCriteriaBuilder criteriaBuilder, IsLessThan isLessThan) {
-        final AttributeMapping attributeMapping = metadataAttributeMappings.get(isLessThan.key());
-        if (attributeMapping != null) {
-            final Object comparisonValue = isLessThan.comparisonValue();
-            if (attributeMapping.getJavaType().getJavaTypeClass() == String.class
-                    && !(comparisonValue instanceof String)) {
-                //noinspection unchecked
-                return criteriaBuilder.lessThan(
-                        get(root, isLessThan.key()).cast((Class<Y>) comparisonValue.getClass()), (Y) comparisonValue);
-            } else {
-                final Object domainValue = toDomainValue(attributeMapping.getJavaType(), comparisonValue);
-                //noinspection unchecked
-                return criteriaBuilder.lessThan(get(root, isLessThan.key()), (Y) domainValue);
-            }
-        } else {
-            //noinspection unchecked
-            return criteriaBuilder.lessThan(
-                    criteriaBuilder.jsonValue(
-                            root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isLessThan.key(), jsonPathDatabaseKind)),
-                            (Class<Y>) isLessThan.comparisonValue().getClass()),
-                    (Y) isLessThan.comparisonValue());
-        }
+    private <Y extends Comparable<? super Y>> JpaPredicate mapLessThan(
+            JpaRoot<?> root, HibernateCriteriaBuilder criteriaBuilder, IsLessThan isLessThan) {
+        return this.<Y>mapComparison(
+                root,
+                criteriaBuilder,
+                isLessThan.key(),
+                isLessThan.comparisonValue(),
+                (expression, value) -> criteriaBuilder.lessThan(expression, value));
     }
 
-    private <X, Y extends Comparable<? super Y>> JpaPredicate mapLessThanOrEqual(
-            JpaRoot<X> root, HibernateCriteriaBuilder criteriaBuilder, IsLessThanOrEqualTo isLessThanOrEqualTo) {
-        final AttributeMapping attributeMapping = metadataAttributeMappings.get(isLessThanOrEqualTo.key());
-        if (attributeMapping != null) {
-            final Object comparisonValue = isLessThanOrEqualTo.comparisonValue();
-            if (attributeMapping.getJavaType().getJavaTypeClass() == String.class
-                    && !(comparisonValue instanceof String)) {
-                //noinspection unchecked
-                return criteriaBuilder.lessThanOrEqualTo(
-                        get(root, isLessThanOrEqualTo.key()).cast((Class<Y>) comparisonValue.getClass()),
-                        (Y) comparisonValue);
-            } else {
-                final Object domainValue = toDomainValue(attributeMapping.getJavaType(), comparisonValue);
-                //noinspection unchecked
-                return criteriaBuilder.lessThanOrEqualTo(get(root, isLessThanOrEqualTo.key()), (Y) domainValue);
-            }
-        } else {
+    private <Y extends Comparable<? super Y>> JpaPredicate mapLessThanOrEqual(
+            JpaRoot<?> root, HibernateCriteriaBuilder criteriaBuilder, IsLessThanOrEqualTo isLessThanOrEqualTo) {
+        return this.<Y>mapComparison(
+                root,
+                criteriaBuilder,
+                isLessThanOrEqualTo.key(),
+                isLessThanOrEqualTo.comparisonValue(),
+                (expression, value) -> criteriaBuilder.lessThanOrEqualTo(expression, value));
+    }
+
+    private <Y extends Comparable<? super Y>> JpaPredicate mapComparison(
+            JpaRoot<?> root,
+            HibernateCriteriaBuilder criteriaBuilder,
+            String key,
+            Object comparisonValue,
+            BiFunction<JpaExpression<Y>, Y, JpaPredicate> comparison) {
+        final AttributeMapping attributeMapping = metadataAttributeMappings.get(key);
+        final JpaExpression<Y> valueExpression;
+        final Object domainValue;
+        if (attributeMapping == null) {
             //noinspection unchecked
-            return criteriaBuilder.lessThanOrEqualTo(
-                    criteriaBuilder.jsonValue(
-                            root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isLessThanOrEqualTo.key(), jsonPathDatabaseKind)),
-                            (Class<Y>) isLessThanOrEqualTo.comparisonValue().getClass()),
-                    (Y) isLessThanOrEqualTo.comparisonValue());
+            valueExpression = criteriaBuilder.jsonValue(
+                    root.get(unmappedMetadataAttributeMapping.getAttributeName()),
+                    criteriaBuilder.literal(jsonPathOf(key, jsonPathDatabaseKind)),
+                    (Class<Y>) comparisonValue.getClass());
+            domainValue = comparisonValue;
+        } else if (attributeMapping.getJavaType().getJavaTypeClass() == String.class
+                && !(comparisonValue instanceof String)) {
+            //noinspection unchecked
+            valueExpression = get(root, key).cast((Class<Y>) comparisonValue.getClass());
+            domainValue = comparisonValue;
+        } else {
+            valueExpression = get(root, key);
+            domainValue = toDomainValue(attributeMapping.getJavaType(), comparisonValue);
         }
+        // without the null check, a missing key makes the comparison (and its negation) unknown instead of false
+        //noinspection unchecked
+        return criteriaBuilder.and(valueExpression.isNotNull(), comparison.apply(valueExpression, (Y) domainValue));
     }
 
     private void addInternal(String id, Embedding embedding, TextSegment embedded) {
@@ -1803,7 +1770,8 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                         public <S> Collection<S> loadJavaServices(final Class<S> serviceContract) {
                             //noinspection unchecked
                             return serviceContract == AdditionalMappingContributor.class
-                                    ? List.of((S) new DynamicEmbeddingStoreAdditionalMappingContributor(dimension, tableIndexOptions))
+                                    ? List.of((S) new DynamicEmbeddingStoreAdditionalMappingContributor(
+                                            dimension, tableIndexOptions))
                                     // todo: Maybe return an empty list otherwise? Does it make sense to let classes
                                     // creep in?
                                     : super.loadJavaServices(serviceContract);
@@ -2044,7 +2012,8 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 databaseKind =
                         this.databaseKind != null ? this.databaseKind : DatabaseKind.determineDatabaseKind(jdbcUrl);
                 if (databaseKind == null) {
-                    throw new IllegalArgumentException("Can't determine DatabaseKind for JDBC URL: " + maskJdbcUrl(jdbcUrl));
+                    throw new IllegalArgumentException(
+                            "Can't determine DatabaseKind for JDBC URL: " + maskJdbcUrl(jdbcUrl));
                 }
             }
             final Configuration cfg = createConfiguration(databaseKind);
@@ -2215,10 +2184,16 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 final ResourceStreamLocator resourceStreamLocator,
                 final MetadataBuildingContext buildingContext) {
             final PersistentClass entityBinding = metadata.getEntityBinding(EmbeddingEntity.class.getName());
-            final Column embedding = entityBinding.getProperty("embedding").getValue().getColumns().get(0);
+            final Column embedding = entityBinding
+                    .getProperty("embedding")
+                    .getValue()
+                    .getColumns()
+                    .get(0);
             embedding.setArrayLength(dimension);
             if (tableIndexOptions != null) {
-                final Index index = entityBinding.getTable().getOrCreateIndex("vec_" + entityBinding.getTable().getName());
+                final Index index = entityBinding
+                        .getTable()
+                        .getOrCreateIndex("vec_" + entityBinding.getTable().getName());
                 index.addColumn(embedding);
                 index.setOptions(tableIndexOptions);
             }
