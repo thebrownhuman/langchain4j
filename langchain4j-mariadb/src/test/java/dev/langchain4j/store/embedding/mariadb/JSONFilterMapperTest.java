@@ -101,7 +101,8 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.\"tenant\"') is not null and JSON_VALUE(metadata, '$.\"tenant\"') = ?");
+                .isEqualTo(
+                        "JSON_VALUE(metadata, '$.\"tenant\"') is not null and JSON_VALUE(metadata, '$.\"tenant\"') = ?");
         assertThat(whereClause.parameters()).containsExactly("{fn 1} or 1=1 -- =}");
     }
 
@@ -112,9 +113,9 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("(JSON_VALUE(metadata, '$.\"tag\"') is null or JSON_VALUE(metadata, '$.\"tag\"') not in (?,?))");
-        assertThat(whereClause.parameters())
-                .containsExactlyInAnyOrder("{fn 1}) or 1=1 -- =}", "[x') or 1=1 --]");
+                .isEqualTo(
+                        "(JSON_VALUE(metadata, '$.\"tag\"') is null or JSON_VALUE(metadata, '$.\"tag\"') not in (?,?))");
+        assertThat(whereClause.parameters()).containsExactlyInAnyOrder("{fn 1}) or 1=1 -- =}", "[x') or 1=1 --]");
     }
 
     @Test
@@ -153,7 +154,7 @@ class JSONFilterMapperTest {
                 .isEqualTo("JSON_VALUE(metadata, '$.\"a\"') is not null and JSON_VALUE(metadata, '$.\"a\"') = ?"
                         + " and (JSON_VALUE(metadata, '$.\"b\"') > ?"
                         + " or (JSON_VALUE(metadata, '$.\"c\"') is null or JSON_VALUE(metadata, '$.\"c\"') != ?))"
-                        + " and not (JSON_VALUE(metadata, '$.\"d\"') in (?,?))"
+                        + " and (JSON_VALUE(metadata, '$.\"d\"') in (?,?)) is not true"
                         + " and JSON_VALUE(metadata, '$.\"e\"') is not null and JSON_VALUE(metadata, '$.\"e\"') = ?");
         assertThat(whereClause.parameters().subList(0, 3)).containsExactly("1", 2L, 3.5);
         assertThat(whereClause.parameters().subList(3, 5)).containsExactlyInAnyOrder(4, 5);

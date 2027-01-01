@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.mariadb;
 
 import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
+import static dev.langchain4j.store.embedding.filter.Filter.not;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,6 +26,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mariadb.jdbc.MariaDbPoolDataSource;
 import org.testcontainers.containers.MariaDBContainer;
 
@@ -42,9 +45,12 @@ abstract class MariaDbEmbeddingStoreConfigIT extends EmbeddingStoreWithFiltering
 
     static void configureStore(MetadataStorageConfig config) {
         mariadbContainer.start();
-        String jdbcUrl = "%s?useBulkStmtsForInserts=false&connectionCollation=utf8mb4_bin&user=%s&password=%s&allowMultiQueries=true"
-                .formatted(
-                        mariadbContainer.getJdbcUrl(), mariadbContainer.getUsername(), mariadbContainer.getPassword());
+        String jdbcUrl =
+                "%s?useBulkStmtsForInserts=false&connectionCollation=utf8mb4_bin&user=%s&password=%s&allowMultiQueries=true"
+                        .formatted(
+                                mariadbContainer.getJdbcUrl(),
+                                mariadbContainer.getUsername(),
+                                mariadbContainer.getPassword());
         try {
             dataSource = new MariaDbPoolDataSource(jdbcUrl);
             embeddingStore = MariaDbEmbeddingStore.builder()
@@ -94,6 +100,45 @@ abstract class MariaDbEmbeddingStoreConfigIT extends EmbeddingStoreWithFiltering
         return false;
     }
 
+    @ParameterizedTest
+    @MethodSource
+    void negated_filter_should_match_entries_without_the_key(Filter negatedFilter) {
+
+        Embedding embedding = embeddingModel().embed("hello").content();
+        TextSegment withoutKey = TextSegment.from("without key", Metadata.from("city", "Paris"));
+        TextSegment matching =
+                TextSegment.from("matching", Metadata.from("city", "Paris").put("age", 30));
+        TextSegment notMatching =
+                TextSegment.from("not matching", Metadata.from("city", "Paris").put("age", 10));
+        for (TextSegment segment : List.of(withoutKey, matching, notMatching)) {
+            embeddingStore().add(embedding, segment);
+        }
+
+        EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
+                .queryEmbedding(embedding)
+                .filter(negatedFilter)
+                .build();
+
+        assertThat(embeddingStore().search(searchRequest).matches())
+                .extracting(match -> match.embedded().text())
+                .containsExactlyInAnyOrder("without key", "matching");
+        assertThat(negatedFilter.test(withoutKey.metadata())).isTrue();
+        assertThat(negatedFilter.test(matching.metadata())).isTrue();
+        assertThat(negatedFilter.test(notMatching.metadata())).isFalse();
+    }
+
+    static Stream<Filter> negated_filter_should_match_entries_without_the_key() {
+        return Stream.of(
+                not(metadataKey("age").isIn(10, 11)),
+                not(metadataKey("age").isLessThan(11)),
+                not(metadataKey("age").isLessThanOrEqualTo(10)),
+                not(not(not(metadataKey("age").isLessThan(11)))),
+                not(metadataKey("city")
+                        .isEqualTo("Paris")
+                        .and(metadataKey("age").isLessThan(11))),
+                not(metadataKey("city").isEqualTo("Rome").or(metadataKey("age").isLessThan(11))));
+    }
+
     @Test
     void sqlInjectionShouldBePrevented() {
 
@@ -132,8 +177,8 @@ abstract class MariaDbEmbeddingStoreConfigIT extends EmbeddingStoreWithFiltering
 
         // A malicious metadata key that tries to break out of the JSON path / identifier
         // and turn the filter into an always-true condition (OR 1=1).
-        Filter filter = metadataKey("nonexistent') OR 1=1 OR JSON_VALUE(metadata, '$.x")
-                .isEqualTo("no-such-value");
+        Filter filter =
+                metadataKey("nonexistent') OR 1=1 OR JSON_VALUE(metadata, '$.x").isEqualTo("no-such-value");
 
         EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
                 .queryEmbedding(referenceEmbedding)
@@ -162,8 +207,8 @@ abstract class MariaDbEmbeddingStoreConfigIT extends EmbeddingStoreWithFiltering
 
         // A malicious filter that, if injected, would turn the DELETE into an always-true
         // condition and wipe the whole table.
-        Filter filter = metadataKey("nonexistent') OR 1=1 OR JSON_VALUE(metadata, '$.x")
-                .isEqualTo("no-such-value");
+        Filter filter =
+                metadataKey("nonexistent') OR 1=1 OR JSON_VALUE(metadata, '$.x").isEqualTo("no-such-value");
 
         try {
             embeddingStore().removeAll(filter);
@@ -301,8 +346,9 @@ abstract class MariaDbEmbeddingStoreConfigIT extends EmbeddingStoreWithFiltering
 
         assertThat(search(filter)).isEmpty();
 
-        Filter validFilter =
-                metadataKey("city").isEqualTo("tenant-a").and(metadataKey("name").isIn("doc-a", "doc-b"));
+        Filter validFilter = metadataKey("city")
+                .isEqualTo("tenant-a")
+                .and(metadataKey("name").isIn("doc-a", "doc-b"));
 
         assertThat(names(search(validFilter))).containsExactly("doc-a");
     }

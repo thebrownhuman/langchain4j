@@ -70,15 +70,12 @@ abstract class MariaDbFilterMapper {
 
     private String mapNotEqual(IsNotEqualTo isNotEqualTo, List<Object> parameters) {
         String key = formatKey(isNotEqualTo.key());
-        return format(
-                "(%s is null or %s != %s)", key, key, formatValue(isNotEqualTo.comparisonValue(), parameters));
+        return format("(%s is null or %s != %s)", key, key, formatValue(isNotEqualTo.comparisonValue(), parameters));
     }
 
     private String mapGreaterThan(IsGreaterThan isGreaterThan, List<Object> parameters) {
         return format(
-                "%s > %s",
-                formatKey(isGreaterThan.key()),
-                formatValue(isGreaterThan.comparisonValue(), parameters));
+                "%s > %s", formatKey(isGreaterThan.key()), formatValue(isGreaterThan.comparisonValue(), parameters));
     }
 
     private String mapGreaterThanOrEqual(IsGreaterThanOrEqualTo isGreaterThanOrEqualTo, List<Object> parameters) {
@@ -89,15 +86,13 @@ abstract class MariaDbFilterMapper {
     }
 
     private String mapLessThan(IsLessThan isLessThan, List<Object> parameters) {
-        return format(
-                "%s < %s", formatKey(isLessThan.key()), formatValue(isLessThan.comparisonValue(), parameters));
+        return format("%s < %s", formatKey(isLessThan.key()), formatValue(isLessThan.comparisonValue(), parameters));
     }
 
     private String mapLessThanOrEqual(IsLessThanOrEqualTo isLessThanOrEqualTo, List<Object> parameters) {
         return format(
                 "%s <= %s",
-                formatKey(isLessThanOrEqualTo.key()),
-                formatValue(isLessThanOrEqualTo.comparisonValue(), parameters));
+                formatKey(isLessThanOrEqualTo.key()), formatValue(isLessThanOrEqualTo.comparisonValue(), parameters));
     }
 
     private String mapIn(IsIn isIn, List<Object> parameters) {
@@ -106,8 +101,7 @@ abstract class MariaDbFilterMapper {
 
     private String mapNotIn(IsNotIn isNotIn, List<Object> parameters) {
         String key = formatKey(isNotIn.key());
-        return format(
-                "(%s is null or %s not in %s)", key, key, formatValues(isNotIn.comparisonValues(), parameters));
+        return format("(%s is null or %s not in %s)", key, key, formatValues(isNotIn.comparisonValues(), parameters));
     }
 
     private String mapAnd(And and, List<Object> parameters) {
@@ -115,7 +109,9 @@ abstract class MariaDbFilterMapper {
     }
 
     private String mapNot(Not not, List<Object> parameters) {
-        return format("not (%s)", map(not.expression(), parameters));
+        // For a row without the key, the expression can be NULL, and "not (NULL)" is NULL as well, which would drop
+        // the row. Filter.test(...) treats such a row as not matching the expression, so the negation has to match it.
+        return format("(%s) is not true", map(not.expression(), parameters));
     }
 
     private String mapOr(Or or, List<Object> parameters) {
@@ -130,6 +126,7 @@ abstract class MariaDbFilterMapper {
     }
 
     private static String formatValues(Collection<?> values, List<Object> parameters) {
-        return "(" + values.stream().map(value -> formatValue(value, parameters)).collect(Collectors.joining(",")) + ")";
+        return "("
+                + values.stream().map(value -> formatValue(value, parameters)).collect(Collectors.joining(",")) + ")";
     }
 }
