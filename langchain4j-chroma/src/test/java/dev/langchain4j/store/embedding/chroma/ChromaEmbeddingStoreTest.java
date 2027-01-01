@@ -6,12 +6,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class ChromaEmbeddingStoreTest {
@@ -44,6 +49,47 @@ class ChromaEmbeddingStoreTest {
         assertThat(body.get("documents")).map(JsonNode::asText).containsExactly("first", "second");
         assertThat(body.get("embeddings")).map(JsonNode::toString).containsExactly("[1.0,2.0,3.0]", "[4.0,5.0,6.0]");
         assertThat(body.get("metadatas")).hasSize(2);
+    }
+
+    @Test
+    void should_split_large_requests() throws Exception {
+        // given
+        CapturingHttpClient httpClient = new CapturingHttpClient();
+        ChromaEmbeddingStore store = store(httpClient);
+        int requestsAfterInit = httpClient.requests().size();
+
+        float[] vector = new float[1536];
+        Arrays.fill(vector, -0.012345678f);
+        int count = 1500;
+        List<String> ids = IntStream.range(0, count).mapToObj(i -> "id" + i).toList();
+        List<TextSegment> segments = ids.stream()
+                .map(id -> TextSegment.from("text of " + id, Metadata.from("id", id)))
+                .toList();
+
+        // when
+        store.addAll(ids, Collections.nCopies(count, Embedding.from(vector)), segments);
+
+        // then
+        List<HttpRequest> requests = httpClient
+                .requests()
+                .subList(requestsAfterInit, httpClient.requests().size());
+        assertThat(requests).hasSizeGreaterThan(1);
+
+        List<String> sentIds = new ArrayList<>();
+        for (HttpRequest request : requests) {
+            assertThat(request.url()).endsWith("/add");
+            assertThat(request.body().length()).isLessThan(12_000_000);
+
+            JsonNode body = new ObjectMapper().readTree(request.body());
+            assertThat(body.get("embeddings")).hasSameSizeAs(body.get("ids"));
+            for (int i = 0; i < body.get("ids").size(); i++) {
+                String id = body.get("ids").get(i).asText();
+                sentIds.add(id);
+                assertThat(body.get("documents").get(i).asText()).isEqualTo("text of " + id);
+                assertThat(body.get("metadatas").get(i).get("id").asText()).isEqualTo(id);
+            }
+        }
+        assertThat(sentIds).isEqualTo(ids);
     }
 
     @Test

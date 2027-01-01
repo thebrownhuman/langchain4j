@@ -5,9 +5,12 @@ import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.EmbeddingStoreWithFilteringIT;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -19,7 +22,9 @@ import dev.langchain4j.store.embedding.filter.logical.Not;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -126,6 +131,40 @@ class ChromaEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
             return (String) method.invoke(filter);
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    @Test
+    void should_add_more_embeddings_than_fit_into_one_request() {
+        // given
+        int count = 12_000;
+        Random random = new Random(1);
+        List<String> ids = new ArrayList<>();
+        List<Embedding> embeddings = new ArrayList<>();
+        List<TextSegment> segments = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            float[] vector = new float[embeddingModel.dimension()];
+            for (int j = 0; j < vector.length; j++) {
+                vector[j] = (float) random.nextGaussian();
+            }
+            ids.add("id-" + i);
+            embeddings.add(Embedding.from(vector));
+            segments.add(TextSegment.from("text ".repeat(200) + i));
+        }
+
+        // when
+        embeddingStore.addAll(ids, embeddings, segments);
+
+        // then
+        for (int i : List.of(0, count / 2, count - 1)) {
+            EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(embeddings.get(i))
+                    .maxResults(1)
+                    .build();
+            EmbeddingMatch<TextSegment> match =
+                    embeddingStore.search(request).matches().get(0);
+            assertThat(match.embeddingId()).isEqualTo(ids.get(i));
+            assertThat(match.embedded()).isEqualTo(segments.get(i));
         }
     }
 }

@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.Utils.randomUUID;
 import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.store.embedding.chroma.ChromaApiVersion.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.time.Duration.ofSeconds;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
@@ -38,6 +39,10 @@ public class ChromaEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     private static final String COSINE_DISTANCE = "cosine";
     private static final String L2_DISTANCE = "l2";
+
+    // Chroma rejects requests larger than 40 MB. Much smaller requests also complete within the default timeout.
+    private static final int MAX_ADD_REQUEST_BYTES = 10_000_000;
+    private static final int BYTES_PER_JSON_NUMBER = 14;
 
     private final ChromaClient chromaClient;
     private String collectionId;
@@ -271,6 +276,33 @@ public class ChromaEmbeddingStore implements EmbeddingStore<TextSegment> {
             return;
         }
 
+        int from = 0;
+        long bytes = 0;
+        for (int i = 0; i < embeddings.size(); i++) {
+            long recordBytes = estimateBytes(embeddings.get(i), textSegments == null ? null : textSegments.get(i));
+            if (i > from && bytes + recordBytes > MAX_ADD_REQUEST_BYTES) {
+                addBatch(ids, embeddings, textSegments, from, i);
+                from = i;
+                bytes = 0;
+            }
+            bytes += recordBytes;
+        }
+        addBatch(ids, embeddings, textSegments, from, embeddings.size());
+    }
+
+    private static long estimateBytes(Embedding embedding, TextSegment textSegment) {
+        long bytes = (long) embedding.dimension() * BYTES_PER_JSON_NUMBER;
+        if (textSegment != null) {
+            bytes += textSegment.text().getBytes(UTF_8).length
+                    + textSegment.metadata().toMap().toString().getBytes(UTF_8).length;
+        }
+        return bytes;
+    }
+
+    private void addBatch(
+            List<String> ids, List<Embedding> embeddings, List<TextSegment> textSegments, int from, int to) {
+        ids = ids.subList(from, to);
+        embeddings = embeddings.subList(from, to);
         int size = embeddings.size();
 
         List<Map<String, Object>> metadatas;
@@ -281,6 +313,7 @@ public class ChromaEmbeddingStore implements EmbeddingStore<TextSegment> {
             metadatas = Collections.nCopies(size, null);
             documents = Collections.nCopies(size, null);
         } else {
+            textSegments = textSegments.subList(from, to);
             metadatas = textSegments.stream()
                     .map(TextSegment::metadata)
                     .map(Metadata::toMap)
