@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.Utils.*;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 
@@ -67,6 +68,10 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     private static final Logger log = LoggerFactory.getLogger(OpenSearchEmbeddingStore.class);
 
+    // The default limit of OpenSearch is 100 MB, but it is 10 MB on some Amazon OpenSearch Service instances
+    private static final int MAX_BULK_REQUEST_BYTES = 8_000_000;
+    private static final int BYTES_PER_JSON_NUMBER = 14;
+
     private final String indexName;
     private final OpenSearchClient client;
 
@@ -92,7 +97,8 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
         OpenSearchTransport transport = ApacheHttpClient5TransportBuilder.builder(openSearchHost)
                 .setMapper(new JacksonJsonpMapper())
                 .setRequestConfigCallback(requestConfig ->
-                        // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second time
+                        // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second
+                        // time
                         requestConfig.setContentCompressionEnabled(false))
                 .setHttpClientConfigCallback(httpClientBuilder -> {
                     if (!isNullOrBlank(apiKey)) {
@@ -411,12 +417,39 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
         return TypeMapping.of(c -> c.properties(properties));
     }
 
+    /**
+     * Splits the embeddings into several requests, because the server limits the size of a request.
+     */
     private void bulk(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded) throws IOException {
+        int from = 0;
+        long bytes = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            long documentBytes = estimateBytes(embeddings.get(i), embedded == null ? null : embedded.get(i));
+            if (i > from && bytes + documentBytes > MAX_BULK_REQUEST_BYTES) {
+                bulk(ids, embeddings, embedded, from, i);
+                from = i;
+                bytes = 0;
+            }
+            bytes += documentBytes;
+        }
+        bulk(ids, embeddings, embedded, from, ids.size());
+    }
 
-        int size = ids.size();
+    private static long estimateBytes(Embedding embedding, TextSegment segment) {
+        long bytes = (long) embedding.dimension() * BYTES_PER_JSON_NUMBER;
+        if (segment != null) {
+            bytes += segment.text().getBytes(UTF_8).length
+                    + String.valueOf(segment.metadata()).getBytes(UTF_8).length;
+        }
+        return bytes;
+    }
+
+    private void bulk(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded, int from, int to)
+            throws IOException {
+
         BulkRequest.Builder bulkBuilder = new BulkRequest.Builder();
 
-        for (int i = 0; i < size; i++) {
+        for (int i = from; i < to; i++) {
             int finalI = i;
             Document document = Document.builder()
                     .vector(embeddings.get(i).vector())

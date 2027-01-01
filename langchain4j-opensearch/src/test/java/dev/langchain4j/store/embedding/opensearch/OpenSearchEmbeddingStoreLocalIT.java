@@ -1,15 +1,26 @@
 package dev.langchain4j.store.embedding.opensearch;
 
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.EmbeddingStoreWithFilteringIT;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.opensearch.testcontainers.OpensearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.utility.DockerImageName;
@@ -60,5 +71,32 @@ class OpenSearchEmbeddingStoreLocalIT extends EmbeddingStoreWithFilteringIT {
     @Override
     protected void ensureStoreIsEmpty() {
         // Not needed since we create a new index for each test
+    }
+
+    @Test
+    void should_add_more_than_fits_into_one_request() {
+        // given
+        int count = 60;
+        Embedding embedding = embeddingModel.embed("test").content();
+        List<String> ids = IntStream.range(0, count).mapToObj(i -> "id" + i).toList();
+        String largeText = "text ".repeat(400_000);
+        List<TextSegment> segments = ids.stream()
+                .map(id -> TextSegment.from(largeText, Metadata.from("key", id)))
+                .toList();
+
+        // when
+        embeddingStore.addAll(ids, Collections.nCopies(count, embedding), segments);
+
+        // then
+        for (String id : List.of("id0", "id30", "id59")) {
+            EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                    .queryEmbedding(embedding)
+                    .filter(metadataKey("key").isEqualTo(id))
+                    .maxResults(2)
+                    .build();
+            awaitUntilAsserted(() -> assertThat(embeddingStore.search(request).matches())
+                    .extracting(EmbeddingMatch::embeddingId)
+                    .containsExactly(id));
+        }
     }
 }
