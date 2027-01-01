@@ -1,6 +1,8 @@
 package dev.langchain4j.store.embedding.cassandra;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
@@ -16,6 +18,8 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -112,5 +116,45 @@ class CassandraEmbeddingStoreTest {
     void findRelevant_with_metadata_passes_min_score_as_threshold() {
         assertThat(capturedQuery(CassandraSimilarityMetric.COSINE, 0.75, true).getThreshold())
                 .isEqualTo(0.75);
+    }
+
+    @Test
+    void addAll_should_return_after_all_embeddings_are_stored() {
+        // given: the second write takes longer
+        List<MetadataVectorRecord> stored = new CopyOnWriteArrayList<>();
+        MetadataVectorTable table = mock(MetadataVectorTable.class);
+        when(table.putAsync(any())).thenAnswer(invocation -> {
+            MetadataVectorRecord record = invocation.getArgument(0);
+            long delay = record.getVector().get(0) == 2f ? 200 : 0;
+            return CompletableFuture.runAsync(
+                    () -> stored.add(record), CompletableFuture.delayedExecutor(delay, MILLISECONDS));
+        });
+
+        // when
+        List<String> ids = storeBackedBy(table)
+                .addAll(List.of(Embedding.from(new float[] {1f}), Embedding.from(new float[] {2f})));
+
+        // then
+        assertThat(stored).extracting(MetadataVectorRecord::getRowId).containsExactlyInAnyOrderElementsOf(ids);
+        assertThat(ids).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void addAll_should_fail_when_an_embedding_is_not_stored() {
+        // given
+        IllegalStateException failure = new IllegalStateException("write failed");
+        MetadataVectorTable table = mock(MetadataVectorTable.class);
+        when(table.putAsync(any()))
+                .thenReturn(CompletableFuture.completedFuture(null), CompletableFuture.failedFuture(failure));
+        CassandraEmbeddingStore store = storeBackedBy(table);
+
+        // when-then
+        assertThatThrownBy(() -> store.addAll(List.of(QUERY, QUERY))).isSameAs(failure);
+    }
+
+    @Test
+    void addAll_should_accept_an_empty_list() {
+        assertThat(storeBackedBy(mock(MetadataVectorTable.class)).addAll(List.of()))
+                .isEmpty();
     }
 }

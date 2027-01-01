@@ -1,5 +1,9 @@
 package dev.langchain4j.store.embedding.cassandra;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.datastax.oss.driver.api.core.DriverException;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -8,14 +12,11 @@ import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2Quantize
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStoreIT;
+import java.util.List;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.slf4j.Logger;
-
-import java.util.List;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 abstract class CassandraEmbeddingStoreIT extends EmbeddingStoreIT {
@@ -54,7 +55,8 @@ abstract class CassandraEmbeddingStoreIT extends EmbeddingStoreIT {
                 .maxResults(10)
                 .build();
 
-        List<EmbeddingMatch<TextSegment>> embeddingMatches = embeddingStore.search(searchRequest).matches();
+        List<EmbeddingMatch<TextSegment>> embeddingMatches =
+                embeddingStore.search(searchRequest).matches();
         assertThat(embeddingMatches).hasSize(1);
 
         EmbeddingMatch<TextSegment> embeddingMatch = embeddingMatches.get(0);
@@ -65,12 +67,20 @@ abstract class CassandraEmbeddingStoreIT extends EmbeddingStoreIT {
     }
 
     @Test
+    void should_fail_when_an_embedding_has_a_wrong_dimension() {
+        Embedding valid = embeddingModel().embed("valid").content();
+        Embedding invalid = Embedding.from(new float[] {1, 2, 3});
+
+        assertThatThrownBy(() -> embeddingStore().addAll(List.of(valid, invalid)))
+                .isInstanceOf(DriverException.class);
+    }
+
+    @Test
     void should_retrieve_inserted_vector_by_ann_and_metadata() {
         String sourceSentence = "In GOD we trust, everything else we test!";
         Embedding sourceEmbedding = embeddingModel().embed(sourceSentence).content();
-        TextSegment sourceTextSegment = TextSegment.from(sourceSentence, new Metadata()
-                .put("user", "GOD")
-                .put("test", "false"));
+        TextSegment sourceTextSegment = TextSegment.from(
+                sourceSentence, new Metadata().put("user", "GOD").put("test", "false"));
         String id = embeddingStore().add(sourceEmbedding, sourceTextSegment);
         assertThat(id != null && !id.isEmpty()).isTrue();
 
@@ -80,16 +90,17 @@ abstract class CassandraEmbeddingStoreIT extends EmbeddingStoreIT {
                 .build();
 
         // Should be found with no filter
-        List<EmbeddingMatch<TextSegment>> matchesAnnOnly = embeddingStore.search(searchRequest).matches();
+        List<EmbeddingMatch<TextSegment>> matchesAnnOnly =
+                embeddingStore.search(searchRequest).matches();
         assertThat(matchesAnnOnly).hasSize(1);
 
         // Should retrieve if user is god
-        List<EmbeddingMatch<TextSegment>> matchesGod = embeddingStore
-                .findRelevant(sourceEmbedding, 10, .5d, Metadata.from("user", "GOD"));
+        List<EmbeddingMatch<TextSegment>> matchesGod =
+                embeddingStore.findRelevant(sourceEmbedding, 10, .5d, Metadata.from("user", "GOD"));
         assertThat(matchesGod).hasSize(1);
 
-        List<EmbeddingMatch<TextSegment>> matchesJohn = embeddingStore
-                .findRelevant(sourceEmbedding, 10, .5d, Metadata.from("user", "JOHN"));
+        List<EmbeddingMatch<TextSegment>> matchesJohn =
+                embeddingStore.findRelevant(sourceEmbedding, 10, .5d, Metadata.from("user", "JOHN"));
         assertThat(matchesJohn).isEmpty();
     }
 }

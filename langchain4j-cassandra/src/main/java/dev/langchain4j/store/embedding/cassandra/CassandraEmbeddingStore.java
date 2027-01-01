@@ -26,6 +26,8 @@ import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import org.jspecify.annotations.NonNull;
 
 /**
@@ -287,12 +289,18 @@ public class CassandraEmbeddingStore implements EmbeddingStore<TextSegment> {
      */
     @Override
     public List<String> addAll(List<Embedding> embeddingList) {
-        return embeddingList.stream()
+        List<MetadataVectorRecord> records = embeddingList.stream()
                 .map(Embedding::vectorAsList)
                 .map(MetadataVectorRecord::new)
-                .peek(embeddingTable::putAsync)
-                .map(MetadataVectorRecord::getRowId)
                 .collect(toList());
+        CompletableFuture<?>[] puts =
+                records.stream().map(embeddingTable::putAsync).toArray(CompletableFuture[]::new);
+        try {
+            CompletableFuture.allOf(puts).join();
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof RuntimeException runtimeException ? runtimeException : e;
+        }
+        return records.stream().map(MetadataVectorRecord::getRowId).collect(toList());
     }
 
     @Override
