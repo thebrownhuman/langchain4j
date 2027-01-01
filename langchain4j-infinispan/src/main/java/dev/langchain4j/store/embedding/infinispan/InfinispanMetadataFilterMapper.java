@@ -15,6 +15,7 @@ import dev.langchain4j.store.embedding.filter.logical.Not;
 import dev.langchain4j.store.embedding.filter.logical.Or;
 import java.util.Collection;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Class used in a local methods of
@@ -86,7 +87,7 @@ class InfinispanMetadataFilterMapper {
     }
 
     private String mapNotEqual(IsNotEqualTo filter) {
-        return computeFilter("!=", filter.comparisonValue()) + metadataKeyLast(filter.key()) + addMetadataNullCheck();
+        return "(NOT (" + metadataKey(filter.key()) + computeFilter("=", filter.comparisonValue()) + "))";
     }
 
     private String mapGreaterThan(IsGreaterThan filter) {
@@ -106,22 +107,21 @@ class InfinispanMetadataFilterMapper {
     }
 
     private String mapIn(IsIn filter) {
-        ensureNotEmpty(filter.comparisonValues());
-        String column = "m" + i + "." + valueColumn(filter.comparisonValues());
-        String inStatement = formattedComparisonValues(filter.comparisonValues());
-
-        return metadataKey(filter.key()) + column + " IN (" + inStatement + ")";
+        return mapAnyOf(filter.key(), filter.comparisonValues());
     }
 
     private String mapNotIn(IsNotIn filter) {
-        ensureNotEmpty(filter.comparisonValues());
-        String m = "m" + i + ".";
-        String column = m + valueColumn(filter.comparisonValues());
-        String inStatement = formattedComparisonValues(filter.comparisonValues());
+        return "(NOT (" + mapAnyOf(filter.key(), filter.comparisonValues()) + "))";
+    }
 
-        return "(" + column + " NOT IN (" + inStatement + ")" + metadataKeyLast(filter.key()) + ") " + "OR ("
-                + column + " IN (" + inStatement + ") and " + m + "name!='" + escape(filter.key()) + "')"
-                + addMetadataNullCheck();
+    // Each value is compared together with the key. With "m.name='key' and m.value IN (...)", Infinispan also matches
+    // an item that has the key with another value and one of the values under another key.
+    private String mapAnyOf(String key, Collection<?> comparisonValues) {
+        ensureNotEmpty(comparisonValues);
+        String column = "m" + i + "." + valueColumn(comparisonValues);
+        return formattedComparisonValues(comparisonValues)
+                .map(value -> "(" + metadataKey(key) + column + " = " + value + ")")
+                .collect(Collectors.joining(" OR "));
     }
 
     private void ensureNotEmpty(Collection<?> comparisonValues) {
@@ -153,10 +153,6 @@ class InfinispanMetadataFilterMapper {
         return filterQuery;
     }
 
-    private String addMetadataNullCheck() {
-        return " OR (i.metadata is null) ";
-    }
-
     private Double getDoubleValue(Object value) {
         Double doubleValue = value instanceof Float ? ((Float) value).doubleValue() : (Double) value;
         return doubleValue;
@@ -179,15 +175,11 @@ class InfinispanMetadataFilterMapper {
         return "((" + map(filter.left()).query + ") OR (" + map(filter.right()).query + "))";
     }
 
-    private String metadataKeyLast(String key) {
-        return " and m" + i + ".name='" + escape(key) + "'";
-    }
-
     private String metadataKey(String key) {
         return "m" + i + ".name='" + escape(key) + "' and ";
     }
 
-    private String formattedComparisonValues(Collection<?> comparisonValues) {
+    private Stream<String> formattedComparisonValues(Collection<?> comparisonValues) {
         boolean hasNumeric = comparisonValues.stream().anyMatch(v -> v instanceof Number);
         boolean hasNonNumeric = comparisonValues.stream().anyMatch(v -> !(v instanceof Number));
         if (hasNumeric && hasNonNumeric) {
@@ -195,9 +187,7 @@ class InfinispanMetadataFilterMapper {
                     "Infinispan metadata filter IN/NOT IN cannot mix numeric and non-numeric values");
         }
         boolean asFloat = "value_float".equals(valueColumn(comparisonValues));
-        return comparisonValues.stream()
-                .map(s -> formattedComparisonValue(s, asFloat))
-                .collect(Collectors.joining(", "));
+        return comparisonValues.stream().map(s -> formattedComparisonValue(s, asFloat));
     }
 
     private String formattedComparisonValue(Object value, boolean asFloat) {

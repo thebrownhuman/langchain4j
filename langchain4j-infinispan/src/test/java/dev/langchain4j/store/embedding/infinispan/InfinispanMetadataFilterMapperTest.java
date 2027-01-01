@@ -54,7 +54,7 @@ class InfinispanMetadataFilterMapperTest {
                 // IsNotEqualTo
                 Arguments.of(
                         new IsNotEqualTo("status", "active"),
-                        "m0.value != 'active' and m0.name='status' OR (i.metadata is null) ",
+                        "(NOT (m0.name='status' and m0.value = 'active'))",
                         " join i.metadata m0"),
                 // IsGreaterThan
                 Arguments.of(
@@ -126,17 +126,17 @@ class InfinispanMetadataFilterMapperTest {
                 // String IsIn
                 Arguments.of(
                         new IsIn("category", Arrays.asList("A", "B", "C")),
-                        "m0.name='category' and m0.value IN ('A', 'B', 'C')",
+                        "(m0.name='category' and m0.value = 'A') OR (m0.name='category' and m0.value = 'B') OR (m0.name='category' and m0.value = 'C')",
                         " join i.metadata m0"),
                 // Integer IsIn
                 Arguments.of(
                         new IsIn("status", Arrays.asList(1, 2, 3)),
-                        "m0.name='status' and m0.value_int IN (1, 2, 3)",
+                        "(m0.name='status' and m0.value_int = 1) OR (m0.name='status' and m0.value_int = 2) OR (m0.name='status' and m0.value_int = 3)",
                         " join i.metadata m0"),
                 // Float IsIn
                 Arguments.of(
                         new IsIn("scores", Arrays.asList(1.1f, 2.2f, 3.3f)),
-                        "m0.name='scores' and m0.value_float IN (3.299999952316284, 1.100000023841858, 2.200000047683716)",
+                        "(m0.name='scores' and m0.value_float = 3.299999952316284) OR (m0.name='scores' and m0.value_float = 1.100000023841858) OR (m0.name='scores' and m0.value_float = 2.200000047683716)",
                         " join i.metadata m0"));
     }
 
@@ -156,12 +156,12 @@ class InfinispanMetadataFilterMapperTest {
                 // String IsNotIn
                 Arguments.of(
                         new IsNotIn("category", Arrays.asList("X", "Y", "Z")),
-                        "(m0.value NOT IN ('X', 'Y', 'Z') and m0.name='category') OR (m0.value IN ('X', 'Y', 'Z') and m0.name!='category') OR (i.metadata is null) ",
+                        "(NOT ((m0.name='category' and m0.value = 'X') OR (m0.name='category' and m0.value = 'Y') OR (m0.name='category' and m0.value = 'Z')))",
                         " join i.metadata m0"),
                 // Integer IsNotIn
                 Arguments.of(
                         new IsNotIn("status", Arrays.asList(0, 9)),
-                        "(m0.value_int NOT IN (0, 9) and m0.name='status') OR (m0.value_int IN (0, 9) and m0.name!='status') OR (i.metadata is null) ",
+                        "(NOT ((m0.name='status' and m0.value_int = 0) OR (m0.name='status' and m0.value_int = 9)))",
                         " join i.metadata m0"));
     }
 
@@ -313,7 +313,8 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
 
         // then
-        assertThat(result.query).isEqualTo("m0.name='name' and m0.value IN ('O''Brien', 'D''Angelo')");
+        assertThat(result.query)
+                .isEqualTo("(m0.name='name' and m0.value = 'O''Brien') OR (m0.name='name' and m0.value = 'D''Angelo')");
     }
 
     @Test
@@ -325,9 +326,7 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
 
         // then
-        assertThat(result.query)
-                .isEqualTo(
-                        "(m0.value NOT IN ('O''Brien') and m0.name='name') OR (m0.value IN ('O''Brien') and m0.name!='name') OR (i.metadata is null) ");
+        assertThat(result.query).isEqualTo("(NOT ((m0.name='name' and m0.value = 'O''Brien')))");
     }
 
     @Test
@@ -377,7 +376,9 @@ class InfinispanMetadataFilterMapperTest {
 
         // then — presence of a floating point value selects value_float for the whole list,
         // and integral values are widened to match the column
-        assertThat(result.query).isEqualTo("m0.name='mixed' and m0.value_float IN (3.0, 4.0, 1.0, 2.0)");
+        assertThat(result.query)
+                .isEqualTo(
+                        "(m0.name='mixed' and m0.value_float = 3.0) OR (m0.name='mixed' and m0.value_float = 4.0) OR (m0.name='mixed' and m0.value_float = 1.0) OR (m0.name='mixed' and m0.value_float = 2.0)");
     }
 
     @Test
@@ -389,7 +390,7 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
 
         // then — same literal as IsEqualTo("score", 1.1f) produces for the same value_float column
-        assertThat(result.query).isEqualTo("m0.name='score' and m0.value_float IN (1.100000023841858)");
+        assertThat(result.query).isEqualTo("(m0.name='score' and m0.value_float = 1.100000023841858)");
     }
 
     @Test
@@ -401,9 +402,7 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
 
         // then
-        assertThat(result.query)
-                .isEqualTo(
-                        "(m0.value_float NOT IN (1.100000023841858) and m0.name='score') OR (m0.value_float IN (1.100000023841858) and m0.name!='score') OR (i.metadata is null) ");
+        assertThat(result.query).isEqualTo("(NOT ((m0.name='score' and m0.value_float = 1.100000023841858)))");
     }
 
     @ParameterizedTest
@@ -413,7 +412,7 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(new IsIn("n", values));
 
         // then
-        assertThat(result.query).startsWith("m0.name='n' and m0." + expectedColumn + " IN (");
+        assertThat(result.query).startsWith("(m0.name='n' and m0." + expectedColumn + " = ");
     }
 
     static List<Arguments> numericInColumnSelection() {
@@ -433,7 +432,8 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(new IsNotIn("n", Arrays.asList(1, 2.5)));
 
         // then — both occurrences of the column must agree
-        assertThat(result.query).contains("m0.value_float NOT IN (").contains("m0.value_float IN (");
+        assertThat(result.query)
+                .isEqualTo("(NOT ((m0.name='n' and m0.value_float = 1.0) OR (m0.name='n' and m0.value_float = 2.5)))");
         assertThat(result.query).doesNotContain("value_int");
     }
 
@@ -494,30 +494,6 @@ class InfinispanMetadataFilterMapperTest {
         assertThat(result.query)
                 .isEqualTo(
                         "((m0.name='name' and m0.value = 'John') AND (((m1.name='age' and m1.value_int = 25) AND (((m2.name='city' and m2.value = 'New York') AND (m3.name='country' and m3.value = 'USA'))))))");
-    }
-
-    @Test
-    void should_handle_metadata_null_check_in_not_equal() {
-        // given
-        Filter filter = new IsNotEqualTo("status", "active");
-
-        // when
-        InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
-
-        // then
-        assertThat(result.query).contains("OR (i.metadata is null)");
-    }
-
-    @Test
-    void should_handle_metadata_null_check_in_not_in() {
-        // given
-        Filter filter = new IsNotIn("category", Arrays.asList("A", "B"));
-
-        // when
-        InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
-
-        // then
-        assertThat(result.query).contains("OR (i.metadata is null)");
     }
 
     @Test
@@ -589,7 +565,7 @@ class InfinispanMetadataFilterMapperTest {
         InfinispanMetadataFilterMapper.FilterResult result = mapper.map(filter);
 
         // then
-        assertThat(result.query).contains("m0.name='k'' OR 1=1 --'").contains("m0.name!='k'' OR 1=1 --'");
+        assertThat(result.query).contains("m0.name='k'' OR 1=1 --'");
     }
 
     @Test
