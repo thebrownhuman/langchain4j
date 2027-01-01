@@ -36,6 +36,7 @@ import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.ResponseBody;
 import retrofit2.Response;
@@ -50,8 +51,9 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     // SNAKE_CASE matches the @JsonNaming that Record.Fields still carries for Retrofit's own mapper,
     // so both paths agree whichever JSON library backs this codec.
-    private static final Json.JsonCodec CODEC = ProviderJson.codec(
-            ProviderJsonSpec.builder().propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE).build());
+    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder()
+            .propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE)
+            .build());
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     static final String DEFAULT_NAMESPACE = "namespace";
@@ -189,22 +191,25 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
                 records.add(buildRecord(ids.get(i), embeddings.get(i), embedded != null ? embedded.get(i) : null));
             }
 
-            jsonFeeder.feedMany(
-                    new ByteArrayInputStream(
-                            CODEC.toJson(records).getBytes()),
-                    new JsonFeeder.ResultCallback() {
-                        @Override
-                        public void onNextResult(Result result, FeedException error) {
-                            if (error != null) {
-                                throw new RuntimeException(error.getMessage());
-                            }
-                        }
-
-                        @Override
-                        public void onError(FeedException error) {
-                            throw new RuntimeException(error.getMessage());
-                        }
-                    });
+            AtomicReference<FeedException> firstError = new AtomicReference<>();
+            jsonFeeder
+                    .feedMany(
+                            new ByteArrayInputStream(CODEC.toJson(records).getBytes()),
+                            new JsonFeeder.ResultCallback() {
+                                @Override
+                                public void onNextResult(Result result, FeedException error) {
+                                    // an exception thrown here would be lost, so it is kept for the calling thread
+                                    if (error != null) {
+                                        firstError.compareAndSet(null, error);
+                                    }
+                                }
+                            })
+                    .join();
+            if (firstError.get() != null) {
+                throw new RuntimeException(firstError.get().getMessage(), firstError.get());
+            }
+        } catch (CompletionException e) {
+            throw new RuntimeException(e.getCause().getMessage(), e.getCause());
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -267,23 +272,17 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
     }
 
     private String add(String id, Embedding embedding, TextSegment textSegment) {
-        AtomicReference<String> resId = new AtomicReference<>();
-
         try (JsonFeeder jsonFeeder = feeder()) {
-            jsonFeeder
+            return jsonFeeder
                     .feedSingle(CODEC.toJson(buildRecord(id, embedding, textSegment)))
-                    .whenComplete(((result, throwable) -> {
-                        if (throwable != null) {
-                            throw new RuntimeException(throwable);
-                        } else if (Result.Type.success.equals(result.type())) {
-                            resId.set(result.documentId().userSpecific());
-                        }
-                    }));
-        } catch (Exception e) {
+                    .join()
+                    .documentId()
+                    .userSpecific();
+        } catch (CompletionException e) {
+            throw new RuntimeException(e.getCause().getMessage(), e.getCause());
+        } catch (IOException e) {
             throw new RuntimeException(e);
         }
-
-        return resId.get();
     }
 
     private JsonFeeder feeder() {

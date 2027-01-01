@@ -2,8 +2,10 @@ package dev.langchain4j.store.embedding.vespa;
 
 import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import ai.vespa.feed.client.FeedException;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
@@ -20,6 +22,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -146,5 +149,30 @@ class VespaEmbeddingStoreIT extends EmbeddingStoreWithoutMetadataIT {
         } catch (URISyntaxException | IOException e) {
             throw new RuntimeException("Failed to deploy Vespa application", e);
         }
+    }
+
+    @Test
+    void should_fail_when_vespa_rejects_an_embedding() {
+        // given: a document type that is not deployed
+        VespaEmbeddingStore store = VespaEmbeddingStore.builder()
+                .url(String.format("http://%s:%d", vespa.getHost(), vespa.getMappedPort(8080)))
+                .documentType("unknown")
+                .build();
+        TextSegment segment = TextSegment.from("text");
+        Embedding embedding = embeddingModel.embed(segment).content();
+
+        // when-then
+        assertRejected(() -> store.add(embedding));
+        assertRejected(() -> store.add("id", embedding));
+        assertRejected(() -> store.add(embedding, segment));
+        assertRejected(() -> store.addAll(List.of(embedding, embedding)));
+        assertRejected(() -> store.addAll(List.of(embedding, embedding), List.of(segment, segment)));
+    }
+
+    private static void assertRejected(ThrowingCallable callable) {
+        assertThatThrownBy(callable)
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasCauseInstanceOf(FeedException.class)
+                .hasMessageContaining("unknown");
     }
 }
