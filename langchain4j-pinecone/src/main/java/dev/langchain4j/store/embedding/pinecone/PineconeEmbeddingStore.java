@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.store.embedding.pinecone.PineconeHelper.metadataToStruct;
 import static dev.langchain4j.store.embedding.pinecone.PineconeHelper.structToMetadata;
 import static io.pinecone.commons.IndexInterface.buildUpsertVectorWithUnsignedIndices;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.singletonList;
 import static java.util.Comparator.comparingDouble;
 import static java.util.stream.Collectors.toList;
@@ -53,6 +54,12 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, Auto
     private static final String DEFAULT_METADATA_TEXT_KEY =
             "text_segment"; // do not change, will break backward compatibility!
 
+    // see https://docs.pinecone.io/reference/api/database-limits/operation-limits
+    private static final int MAX_RECORDS_PER_REQUEST = 1000;
+    private static final int MAX_UPSERT_BYTES = 2_000_000;
+    // upper limit for the field tags and lengths of a record
+    private static final int RECORD_OVERHEAD_BYTES = 50;
+
     private final Index index;
     private final String nameSpace;
     private final String metadataTextKey;
@@ -85,6 +92,12 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, Auto
             createIndex.createIndex(client, index);
         }
         this.index = client.getIndexConnection(index);
+    }
+
+    PineconeEmbeddingStore(Index index, String nameSpace, String metadataTextKey) {
+        this.index = index;
+        this.nameSpace = nameSpace;
+        this.metadataTextKey = metadataTextKey;
     }
 
     public static Builder builder() {
@@ -125,7 +138,10 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, Auto
         if (isNullOrEmpty(ids)) {
             return;
         }
-        index.deleteByIds(new ArrayList<>(ids), nameSpace);
+        List<String> idList = new ArrayList<>(ids);
+        for (int i = 0; i < idList.size(); i += MAX_RECORDS_PER_REQUEST) {
+            index.deleteByIds(idList.subList(i, Math.min(i + MAX_RECORDS_PER_REQUEST, idList.size())), nameSpace);
+        }
     }
 
     @Override
@@ -169,7 +185,8 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, Auto
         if (isNullOrEmpty(embeddings)) {
             return;
         }
-        List<VectorWithUnsignedIndices> vectors = new ArrayList<>(embeddings.size());
+        List<VectorWithUnsignedIndices> batch = new ArrayList<>();
+        long batchBytes = 0;
 
         for (int i = 0; i < embeddings.size(); i++) {
 
@@ -182,10 +199,25 @@ public class PineconeEmbeddingStore implements EmbeddingStore<TextSegment>, Auto
                 struct = metadataToStruct(textSegment, metadataTextKey);
             }
 
-            vectors.add(buildUpsertVectorWithUnsignedIndices(id, embedding.vectorAsList(), null, null, struct));
+            long recordBytes = recordBytes(id, embedding, struct);
+            if (!batch.isEmpty()
+                    && (batch.size() == MAX_RECORDS_PER_REQUEST || batchBytes + recordBytes > MAX_UPSERT_BYTES)) {
+                index.upsert(batch, nameSpace);
+                batch = new ArrayList<>();
+                batchBytes = 0;
+            }
+            batch.add(buildUpsertVectorWithUnsignedIndices(id, embedding.vectorAsList(), null, null, struct));
+            batchBytes += recordBytes;
         }
 
-        index.upsert(vectors, nameSpace);
+        index.upsert(batch, nameSpace);
+    }
+
+    private static long recordBytes(String id, Embedding embedding, Struct metadata) {
+        return id.getBytes(UTF_8).length
+                + (long) embedding.dimension() * Float.BYTES
+                + (metadata == null ? 0 : metadata.getSerializedSize())
+                + RECORD_OVERHEAD_BYTES;
     }
 
     private boolean isIndexExist(Pinecone client, String index) {
