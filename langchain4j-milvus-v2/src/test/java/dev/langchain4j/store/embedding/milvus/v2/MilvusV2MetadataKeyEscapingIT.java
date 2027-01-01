@@ -112,6 +112,25 @@ class MilvusV2MetadataKeyEscapingIT {
         assertThat(search(not(metadataKey("a\\b").isEqualTo("v")))).hasSize(3);
     }
 
+    @Test
+    void should_round_trip_line_breaks_in_key_and_value() {
+        add(
+                "address doc",
+                new Metadata().put("address", "1 Main St\r\nSpringfield").put("a\nb", "v"));
+        awaitUntilAsserted(() ->
+                assertThat(search(metadataKey("address").isNotEqualTo(""))).hasSize(5));
+
+        assertThat(search(metadataKey("address").isEqualTo("1 Main St\r\nSpringfield")))
+                .hasSize(1);
+        assertThat(search(metadataKey("address").isIn("1 Main St\r\nSpringfield")))
+                .hasSize(1);
+        assertThat(search(metadataKey("address").containsString("St\r\nSpring")))
+                .hasSize(1);
+        assertThat(search(metadataKey("address").isEqualTo("1 Main St\nSpringfield")))
+                .isEmpty();
+        assertThat(search(metadataKey("a\nb").isEqualTo("v"))).hasSize(1);
+    }
+
     private void add(String text, Metadata metadata) {
         TextSegment segment = TextSegment.from(text, metadata);
         embeddingStore.add(embeddingModel.embed(segment).content(), segment);

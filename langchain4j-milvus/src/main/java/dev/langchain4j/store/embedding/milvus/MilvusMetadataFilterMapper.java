@@ -20,7 +20,8 @@ class MilvusMetadataFilterMapper {
         return map(filter, metadataFieldName, serverVersion, false);
     }
 
-    private static String map(Filter filter, String metadataFieldName, MilvusServerVersion serverVersion, boolean insideNot) {
+    private static String map(
+            Filter filter, String metadataFieldName, MilvusServerVersion serverVersion, boolean insideNot) {
         if (filter instanceof ContainsString containsString) {
             return requireKeyIfInsideNot(
                     insideNot,
@@ -34,7 +35,10 @@ class MilvusMetadataFilterMapper {
             return keyMissingOr(isNotEqualTo.key(), metadataFieldName, mapNotEqual(isNotEqualTo, metadataFieldName));
         } else if (filter instanceof IsGreaterThan isGreaterThan) {
             return requireKeyIfInsideNot(
-                    insideNot, isGreaterThan.key(), metadataFieldName, mapGreaterThan(isGreaterThan, metadataFieldName));
+                    insideNot,
+                    isGreaterThan.key(),
+                    metadataFieldName,
+                    mapGreaterThan(isGreaterThan, metadataFieldName));
         } else if (filter instanceof IsGreaterThanOrEqualTo isGreaterThanOrEqualTo) {
             return requireKeyIfInsideNot(
                     insideNot,
@@ -163,9 +167,7 @@ class MilvusMetadataFilterMapper {
      */
     private static String requireKeyIfInsideNot(
             boolean insideNot, String key, String metadataFieldName, String comparison) {
-        return insideNot
-                ? format("((exists %s) and %s)", formatKey(key, metadataFieldName), comparison)
-                : comparison;
+        return insideNot ? format("((exists %s) and %s)", formatKey(key, metadataFieldName), comparison) : comparison;
     }
 
     /**
@@ -187,8 +189,12 @@ class MilvusMetadataFilterMapper {
      * arbitrary Milvus filter expression syntax.
      */
     private static String escape(String value) {
-        // Escape backslashes first, then double quotes (Milvus treats backslash as the escape character)
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        // Escape backslashes first, then the other characters (Milvus treats backslash as the escape character).
+        // Milvus rejects an expression with a raw line break inside a string literal.
+        return value.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
     }
 
     private static String formatValue(Object value) {

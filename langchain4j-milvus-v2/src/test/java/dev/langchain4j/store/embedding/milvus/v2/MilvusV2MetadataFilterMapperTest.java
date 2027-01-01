@@ -44,6 +44,24 @@ class MilvusV2MetadataFilterMapperTest {
     }
 
     @Test
+    void should_escape_line_breaks_in_string_value_and_key() {
+        Filter filter = metadataKey("a\nb").isEqualTo("first\r\nsecond\\n");
+
+        String expression = MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2);
+
+        assertThat(expression).isEqualTo("metadata[\"a\\nb\"] == \"first\\r\\nsecond\\\\n\"");
+    }
+
+    @Test
+    void contains_should_escape_line_breaks_in_value() {
+        Filter filter = metadataKey("key").containsString("first\nsecond");
+
+        String expression = MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2);
+
+        assertThat(expression).isEqualTo("metadata[\"key\"] LIKE \"%first\\nsecond%\"");
+    }
+
+    @Test
     void should_escape_backslash_in_collection_values() {
         Filter filter = metadataKey("key").isIn("a\\b");
 
@@ -306,22 +324,27 @@ class MilvusV2MetadataFilterMapperTest {
     void contains_should_escape_backslash_once_more_for_milvus_3() {
         Filter filter = metadataKey("key").containsString("back\\slash");
 
-        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2)).isEqualTo("metadata[\"key\"] LIKE \"%back\\\\slash%\"");
-        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_3)).isEqualTo("metadata[\"key\"] LIKE \"%back\\\\\\\\slash%\"");
+        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2))
+                .isEqualTo("metadata[\"key\"] LIKE \"%back\\\\slash%\"");
+        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_3))
+                .isEqualTo("metadata[\"key\"] LIKE \"%back\\\\\\\\slash%\"");
     }
 
     @Test
     void contains_should_escape_wildcards_the_same_way_for_milvus_3() {
         Filter filter = metadataKey("key").containsString("50%");
 
-        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_3)).isEqualTo("metadata[\"key\"] LIKE \"%50\\\\%%\"");
+        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_3))
+                .isEqualTo("metadata[\"key\"] LIKE \"%50\\\\%%\"");
     }
 
     @ParameterizedTest
     @MethodSource
     void should_check_the_key_only_where_it_changes_the_result(Filter filter, String plain, String insideNot) {
-        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2)).isEqualTo(plain);
-        assertThat(MilvusV2MetadataFilterMapper.map(not(filter), "metadata", MILVUS_2)).isEqualTo(insideNot);
+        assertThat(MilvusV2MetadataFilterMapper.map(filter, "metadata", MILVUS_2))
+                .isEqualTo(plain);
+        assertThat(MilvusV2MetadataFilterMapper.map(not(filter), "metadata", MILVUS_2))
+                .isEqualTo(insideNot);
     }
 
     static Stream<Arguments> should_check_the_key_only_where_it_changes_the_result() {
