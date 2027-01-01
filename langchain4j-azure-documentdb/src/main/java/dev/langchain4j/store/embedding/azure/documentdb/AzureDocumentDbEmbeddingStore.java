@@ -16,13 +16,17 @@ import static org.bson.codecs.configuration.CodecRegistries.fromRegistries;
 import com.mongodb.ConnectionString;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.MongoCommandException;
+import com.mongodb.bulk.BulkWriteResult;
 import com.mongodb.client.AggregateIterable;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.CreateCollectionOptions;
-import com.mongodb.client.result.InsertManyResult;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.ReplaceOneModel;
+import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.client.model.WriteModel;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
@@ -343,16 +347,18 @@ public class AzureDocumentDbEmbeddingStore implements EmbeddingStore<TextSegment
             return;
         }
 
-        List<AzureDocumentDbDocument> documents = new ArrayList<>(ids.size());
+        // a document with the same id is replaced
+        ReplaceOptions upsert = new ReplaceOptions().upsert(true);
+        List<WriteModel<AzureDocumentDbDocument>> writes = new ArrayList<>(ids.size());
         for (int i = 0; i < ids.size(); i++) {
             AzureDocumentDbDocument document =
                     toMongoDbDocument(ids.get(i), embeddings.get(i), embedded == null ? null : embedded.get(i));
-            documents.add(document);
+            writes.add(new ReplaceOneModel<>(Filters.eq("_id", ids.get(i)), document, upsert));
         }
 
-        InsertManyResult result = collection.insertMany(documents);
+        BulkWriteResult result = collection.bulkWrite(writes);
         if (!result.wasAcknowledged()) {
-            throw new RuntimeException("Failed to add embeddings to Azure DocumentDB: the insert was not acknowledged");
+            throw new RuntimeException("Failed to add embeddings to Azure DocumentDB: the write was not acknowledged");
         }
     }
 

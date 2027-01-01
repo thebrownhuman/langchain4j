@@ -11,19 +11,22 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.mongodb.bulk.BulkWriteResult;
 import com.mongodb.client.ListCollectionNamesIterable;
 import com.mongodb.client.ListIndexesIterable;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
-import com.mongodb.client.result.InsertManyResult;
+import com.mongodb.client.model.ReplaceOneModel;
+import com.mongodb.client.model.WriteModel;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.azure.documentdb.AzureDocumentDbEmbeddingStore.VectorIndexType;
 import java.util.List;
 import org.bson.BsonDocument;
+import org.bson.BsonString;
 import org.bson.Document;
 import org.bson.codecs.configuration.CodecRegistry;
 import org.bson.conversions.Bson;
@@ -34,6 +37,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -52,6 +56,9 @@ class AzureDocumentDbEmbeddingStoreTest {
 
     @Mock
     private MongoCollection<AzureDocumentDbDocument> collection;
+
+    @Captor
+    private ArgumentCaptor<List<? extends WriteModel<? extends AzureDocumentDbDocument>>> writes;
 
     @Mock
     private ListCollectionNamesIterable collectionNames;
@@ -131,9 +138,41 @@ class AzureDocumentDbEmbeddingStoreTest {
     }
 
     @Test
+    void should_replace_documents_that_already_exist() {
+        mockExistingCollection();
+        when(collection.bulkWrite(anyList()))
+                .thenReturn(BulkWriteResult.acknowledged(0, 1, 0, 1, List.of(), List.of()));
+
+        try (AzureDocumentDbEmbeddingStore store =
+                builder().mongoClient(mongoClient).kind(VECTOR_HNSW).build()) {
+            Embedding embedding = Embedding.from(new float[] {0.25f, 0.5f, -0.75f});
+
+            store.addAll(
+                    List.of("id1", "id2"),
+                    List.of(embedding, embedding),
+                    List.of(TextSegment.from("text1"), TextSegment.from("text2")));
+        }
+
+        verify(collection).bulkWrite(writes.capture());
+        assertThat(writes.getValue()).hasSize(2).allSatisfy(write -> {
+            assertThat(write).isInstanceOf(ReplaceOneModel.class);
+            ReplaceOneModel<AzureDocumentDbDocument> replace = (ReplaceOneModel<AzureDocumentDbDocument>) write;
+            assertThat(replace.getReplaceOptions().isUpsert()).isTrue();
+            assertThat(replace.getFilter().toBsonDocument())
+                    .isEqualTo(new BsonDocument(
+                            "_id", new BsonString(replace.getReplacement().getId())));
+        });
+        assertThat(writes.getValue())
+                .extracting(write -> ((ReplaceOneModel<AzureDocumentDbDocument>) write)
+                        .getReplacement()
+                        .getText())
+                .containsExactly("text1", "text2");
+    }
+
+    @Test
     void should_not_expose_document_contents_when_an_insert_is_not_acknowledged() {
         mockExistingCollection();
-        when(collection.insertMany(anyList())).thenReturn(InsertManyResult.unacknowledged());
+        when(collection.bulkWrite(anyList())).thenReturn(BulkWriteResult.unacknowledged());
 
         try (AzureDocumentDbEmbeddingStore store =
                 builder().mongoClient(mongoClient).kind(VECTOR_HNSW).build()) {
@@ -143,7 +182,7 @@ class AzureDocumentDbEmbeddingStoreTest {
 
             assertThatThrownBy(() -> store.addAll(List.of("private-id"), List.of(embedding), List.of(segment)))
                     .isInstanceOf(RuntimeException.class)
-                    .hasMessage("Failed to add embeddings to Azure DocumentDB: the insert was not acknowledged");
+                    .hasMessage("Failed to add embeddings to Azure DocumentDB: the write was not acknowledged");
         }
     }
 
