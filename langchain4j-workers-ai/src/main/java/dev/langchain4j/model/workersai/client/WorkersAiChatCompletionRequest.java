@@ -1,5 +1,6 @@
 package dev.langchain4j.model.workersai.client;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -58,8 +59,7 @@ public class WorkersAiChatCompletionRequest {
          * Default constructor.
          */
         @SuppressWarnings("unused")
-        public Message() {
-        }
+        public Message() {}
 
         public Message(MessageRole role, String content) {
             this.role = role;
@@ -111,7 +111,8 @@ public class WorkersAiChatCompletionRequest {
         }
 
         public String toString() {
-            return "WorkersAiChatCompletionRequest.Message(role=" + this.getRole() + ", content=" + this.getContent() + ")";
+            return "WorkersAiChatCompletionRequest.Message(role=" + this.getRole() + ", content=" + this.getContent()
+                    + ")";
         }
     }
 
@@ -125,8 +126,9 @@ public class WorkersAiChatCompletionRequest {
          */
         system,
         /**
-         * The message is from the AI.
+         * The message is from the AI. Workers AI calls this role "assistant".
          */
+        @JsonProperty("assistant")
         ai,
         /**
          * The message is from the user.
@@ -162,6 +164,4 @@ public class WorkersAiChatCompletionRequest {
         Message message = new Message(role, content);
         this.messages.add(message);
     }
-
 }
-
