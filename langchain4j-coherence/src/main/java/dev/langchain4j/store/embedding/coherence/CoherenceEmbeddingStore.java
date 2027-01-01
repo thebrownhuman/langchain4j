@@ -80,7 +80,7 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public void add(String id, Embedding embedding) {
-        addInternal(DocumentChunk.Id.parse(id), embedding, null);
+        addInternal(chunkId(id), embedding, null);
     }
 
     @Override
@@ -101,7 +101,7 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
             throw new IllegalArgumentException("id cannot be null or blank");
         }
 
-        documentChunks.remove(DocumentChunk.Id.parse(id));
+        documentChunks.remove(chunkId(id));
     }
 
     @Override
@@ -111,7 +111,7 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         Set<DocumentChunk.Id> chunkIds =
-                ids.stream().map(DocumentChunk.Id::parse).collect(toSet());
+                ids.stream().map(CoherenceEmbeddingStore::chunkId).collect(toSet());
 
         documentChunks.keySet().removeAll(chunkIds);
     }
@@ -185,8 +185,7 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
         for (int i = 0; i < embeddings.size(); i++) {
             Embedding embedding = embeddings.get(i);
             TextSegment segment = hasEmbedded ? segments.get(i) : null;
-            final String id = ids.get(i);
-            map.put(new DocumentChunk.Id(id, 0), createChunk(embedding, segment));
+            map.put(chunkId(ids.get(i)), createChunk(embedding, segment));
         }
         documentChunks.putAll(map);
     }
@@ -208,6 +207,18 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
         Embedding embedding = vector == null ? null : new Embedding(vector.get());
 
         return new EmbeddingMatch<>(score, key, embedding, segment);
+    }
+
+    /**
+     * Converts an embedding ID to the ID of a {@link DocumentChunk}. The ID of a chunk can end with the index of the
+     * chunk in its document, for example {@code doc#1}. Any other ID is used as it is.
+     */
+    private static DocumentChunk.Id chunkId(String id) {
+        try {
+            return DocumentChunk.Id.parse(id);
+        } catch (NumberFormatException e) {
+            return new DocumentChunk.Id(id, 0);
+        }
     }
 
     /**
