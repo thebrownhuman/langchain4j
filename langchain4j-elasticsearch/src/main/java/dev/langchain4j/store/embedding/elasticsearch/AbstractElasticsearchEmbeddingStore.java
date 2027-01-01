@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.randomUUID;
 import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 
@@ -53,6 +54,10 @@ import org.slf4j.LoggerFactory;
 public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractElasticsearchEmbeddingStore.class);
+
+    // The default limit of Elasticsearch is 100 MB
+    private static final int MAX_BULK_REQUEST_BYTES = 10_000_000;
+    private static final int BYTES_PER_JSON_NUMBER = 14;
 
     protected ElasticsearchConfiguration configuration;
     protected ElasticsearchClient client;
@@ -347,34 +352,47 @@ public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingSt
         }
     }
 
-    private void bulkIndex(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded)
-            throws IOException {
-        int size = ids.size();
-        log.debug("calling bulkIndex with [{}] elements", size);
-        BulkRequest.Builder bulkBuilder = new BulkRequest.Builder().refresh(refresh);
-        for (int i = 0; i < size; i++) {
-            int finalI = i;
-            Document document = Document.builder()
-                    .vector(embeddings.get(i).vector())
-                    .text(embedded == null ? null : embedded.get(i).text())
-                    .metadata(
-                            embedded == null ? null : embedded.get(i).metadata().toMap())
-                    .build();
-            bulkBuilder.operations(op ->
-                    op.index(idx -> idx.index(indexName).id(ids.get(finalI)).document(document)));
-        }
-
-        BulkResponse response = client.bulk(bulkBuilder.build());
-        handleBulkResponseErrors(response);
+    private void bulkIndexText(List<String> ids, List<TextSegment> embedded) throws IOException {
+        bulkIndex(ids, null, embedded);
     }
 
-    private void bulkIndexText(List<String> ids, List<TextSegment> embedded) throws IOException {
-        int size = ids.size();
-        log.debug("calling bulkIndex with [{}] elements", size);
+    /**
+     * Splits the documents into several requests, because the server limits the size of a request.
+     */
+    private void bulkIndex(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded)
+            throws IOException {
+        int from = 0;
+        long bytes = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            long documentBytes = estimateBytes(
+                    embeddings == null ? null : embeddings.get(i), embedded == null ? null : embedded.get(i));
+            if (i > from && bytes + documentBytes > MAX_BULK_REQUEST_BYTES) {
+                bulkIndex(ids, embeddings, embedded, from, i);
+                from = i;
+                bytes = 0;
+            }
+            bytes += documentBytes;
+        }
+        bulkIndex(ids, embeddings, embedded, from, ids.size());
+    }
+
+    private static long estimateBytes(Embedding embedding, TextSegment segment) {
+        long bytes = embedding == null ? 0 : (long) embedding.dimension() * BYTES_PER_JSON_NUMBER;
+        if (segment != null) {
+            bytes += segment.text().getBytes(UTF_8).length
+                    + segment.metadata().toMap().toString().getBytes(UTF_8).length;
+        }
+        return bytes;
+    }
+
+    private void bulkIndex(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded, int from, int to)
+            throws IOException {
+        log.debug("calling bulkIndex with [{}] elements", to - from);
         BulkRequest.Builder bulkBuilder = new BulkRequest.Builder().refresh(refresh);
-        for (int i = 0; i < size; i++) {
+        for (int i = from; i < to; i++) {
             int finalI = i;
             Document document = Document.builder()
+                    .vector(embeddings == null ? null : embeddings.get(i).vector())
                     .text(embedded == null ? null : embedded.get(i).text())
                     .metadata(
                             embedded == null ? null : embedded.get(i).metadata().toMap())
@@ -382,6 +400,7 @@ public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingSt
             bulkBuilder.operations(op ->
                     op.index(idx -> idx.index(indexName).id(ids.get(finalI)).document(document)));
         }
+
         BulkResponse response = client.bulk(bulkBuilder.build());
         handleBulkResponseErrors(response);
     }

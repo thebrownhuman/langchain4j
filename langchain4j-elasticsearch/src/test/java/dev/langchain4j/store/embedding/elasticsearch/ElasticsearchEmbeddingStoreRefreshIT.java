@@ -7,7 +7,9 @@ import co.elastic.clients.elasticsearch._types.Refresh;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -97,6 +99,34 @@ class ElasticsearchEmbeddingStoreRefreshIT {
         store.removeAll(List.of("vector", "text"));
 
         assertThat(HELPER.client.count(c -> c.index(indexName)).count()).isZero();
+    }
+
+    @Test
+    void should_add_more_than_fits_into_one_request() throws IOException {
+        ElasticsearchEmbeddingStore store = ElasticsearchEmbeddingStore.builder()
+                .client(HELPER.client)
+                .indexName(indexName)
+                .refresh(Refresh.True)
+                .build();
+        int count = 60;
+        List<String> ids = IntStream.range(0, count).mapToObj(i -> "id" + i).toList();
+        String largeText = "text ".repeat(400_000);
+
+        store.addAll(
+                ids,
+                Collections.nCopies(count, Embedding.from(new float[] {1, 0, 0, 0})),
+                Collections.nCopies(count, TextSegment.from(largeText)));
+
+        assertThat(HELPER.client.count(c -> c.index(indexName)).count()).isEqualTo(count);
+        assertThat(ids)
+                .allSatisfy(id -> assertThat(HELPER.client
+                                .exists(e -> e.index(indexName).id(id))
+                                .value())
+                        .isTrue());
+
+        store.addAllText(Collections.nCopies(count, largeText));
+
+        assertThat(HELPER.client.count(c -> c.index(indexName)).count()).isEqualTo(2 * count);
     }
 
     private void disableAutomaticRefresh() throws IOException {
