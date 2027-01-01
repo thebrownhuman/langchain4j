@@ -46,6 +46,7 @@ public class DebatePlanner implements Planner {
 
     private int currentRound = 1;
     private int completedInRound = 0;
+    // by agent id, because more debaters can have the same name
     private final Map<String, Object> lastDebatersMessages = new HashMap<>();
     private boolean judgePhase = false;
     private boolean resumed = false;
@@ -90,7 +91,11 @@ public class DebatePlanner implements Planner {
         if (resumed) {
             // the context of the round in progress is the one saved in the scope, and the debaters that already
             // completed in this round are removed from the action by the execution loop
-            LOG.info("Resuming debate round {} with {} of {} debaters done", currentRound, completedInRound, debaters.size());
+            LOG.info(
+                    "Resuming debate round {} with {} of {} debaters done",
+                    currentRound,
+                    completedInRound,
+                    debaters.size());
             return call(debaters);
         }
         planningContext.agenticScope().writeState(DEBATE_CONTEXT_KEY, "");
@@ -108,7 +113,7 @@ public class DebatePlanner implements Planner {
 
         // a skipped debater keeps its position of the previous round, if any
         if (!invocation.skipped()) {
-            lastDebatersMessages.put(invocation.agentName(), invocation.output());
+            lastDebatersMessages.put(invocation.agentId(), invocation.output());
         }
         completedInRound++;
 
@@ -140,8 +145,9 @@ public class DebatePlanner implements Planner {
     }
 
     private void writeDebateContext(AgenticScope scope) {
-        String debatersContext = lastDebatersMessages.entrySet().stream()
-                .map(e -> e.getKey() + ": \"" + e.getValue() + "\"")
+        String debatersContext = debaters.stream()
+                .filter(debater -> lastDebatersMessages.containsKey(debater.agentId()))
+                .map(debater -> debater.name() + ": \"" + lastDebatersMessages.get(debater.agentId()) + "\"")
                 .collect(Collectors.joining("\n"));
         scope.writeState(DEBATE_CONTEXT_KEY, debatersContext);
     }
@@ -169,8 +175,18 @@ public class DebatePlanner implements Planner {
         }
         Object savedMessages = state.get("lastDebatersMessages");
         if (savedMessages instanceof Map<?, ?> messages) {
-            messages.forEach((name, message) -> lastDebatersMessages.put(String.valueOf(name), message));
+            messages.forEach(
+                    (debater, message) -> lastDebatersMessages.put(debaterId(String.valueOf(debater)), message));
         }
+    }
+
+    private String debaterId(String savedDebater) {
+        // a state saved before the messages were recorded by agent id has the names of the debaters
+        return debaters.stream()
+                .filter(debater -> debater.name().equals(savedDebater))
+                .map(AgentInstance::agentId)
+                .findFirst()
+                .orElse(savedDebater);
     }
 
     @Override
